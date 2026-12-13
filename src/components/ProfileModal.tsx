@@ -7,11 +7,15 @@ import {
   type UserProfile,
 } from '../types';
 import { getDeterministicAvatarIndex, getUserAvatarUrl } from '../utils/avatars';
+import { deriveGoogleNickname } from '../utils/rotation';
 
 interface ProfileModalProps {
   isOpen: boolean;
   isFirstSetup: boolean;
+  isAdmin: boolean;
   initialProfile: UserProfile | null;
+  googleDisplayName: string | null;
+  googleEmail: string | null;
   googlePhotoUrl: string | null;
   userUid: string;
   onSave: (data: {
@@ -33,7 +37,10 @@ interface ProfileModalProps {
 export function ProfileModal({
   isOpen,
   isFirstSetup,
+  isAdmin,
   initialProfile,
+  googleDisplayName,
+  googleEmail,
   googlePhotoUrl,
   userUid,
   onSave,
@@ -52,9 +59,17 @@ export function ProfileModal({
   const [useGooglePhoto, setUseGooglePhoto] = useState(true);
   const [submitting, setSubmitting] = useState(false);
 
+  const googleDerivedNickname = deriveGoogleNickname(googleDisplayName, googleEmail, userUid);
+  const isNicknameLocked = !isAdmin;
+  const isBirthYearLocked = !isAdmin && !isFirstSetup;
+
   useEffect(() => {
     if (isOpen) {
-      setNickname(initialProfile?.nickname || '');
+      if (isAdmin) {
+        setNickname(initialProfile?.nickname || googleDerivedNickname);
+      } else {
+        setNickname(initialProfile?.nickname || googleDerivedNickname);
+      }
       setBirthYear(initialProfile?.birthYear || 1994);
       setGender(initialProfile?.gender || 'male');
       setBio(initialProfile?.bio || '');
@@ -69,7 +84,7 @@ export function ProfileModal({
         setUseGooglePhoto(Boolean(googlePhotoUrl));
       }
     }
-  }, [isOpen, initialProfile, googlePhotoUrl]);
+  }, [isOpen, initialProfile, googlePhotoUrl, isAdmin, googleDerivedNickname]);
 
   if (!isOpen) return null;
 
@@ -81,15 +96,20 @@ export function ProfileModal({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const trimmedNick = nickname.trim();
+    const effectiveNick = isNicknameLocked
+      ? (initialProfile?.nickname || googleDerivedNickname)
+      : nickname.trim();
+    const effectiveBirthYear = isBirthYearLocked
+      ? (initialProfile?.birthYear || Number(birthYear))
+      : Number(birthYear);
     const trimmedJob = job.trim();
     const trimmedBio = bio.trim();
 
-    if (trimmedNick.length < 2 || trimmedNick.length > 12) {
-      onNotify('닉네임은 2자 이상 12자 이하로 입력해 주세요.');
+    if (effectiveNick.length < 2 || effectiveNick.length > 24) {
+      onNotify('닉네임(이름)은 2자 이상 24자 이하로 입력해 주세요.');
       return;
     }
-    if (birthYear < 1980 || birthYear > 2005 || !Number.isInteger(Number(birthYear))) {
+    if (effectiveBirthYear < 1980 || effectiveBirthYear > 2005 || !Number.isInteger(effectiveBirthYear)) {
       onNotify('출생연도는 1980~2005 사이의 4자리 숫자로 입력해 주세요.');
       return;
     }
@@ -112,8 +132,8 @@ export function ProfileModal({
     setSubmitting(true);
     try {
       await onSave({
-        nickname: trimmedNick,
-        birthYear: Number(birthYear),
+        nickname: effectiveNick,
+        birthYear: effectiveBirthYear,
         gender,
         bio: trimmedBio,
         height: Number(height),
@@ -136,7 +156,9 @@ export function ProfileModal({
           {isFirstSetup ? '소개팅 프로필 등록' : '내 프로필 수정'}
         </h3>
         <p className="text-xs text-[#6b665f] mt-1 mb-4 leading-relaxed">
-          출생연도와 성별을 기준으로 참여 가능한 로테이션 방이 결정됩니다.
+          {isAdmin
+            ? '관리자 모드에서는 테스트를 위해 닉네임과 출생연도를 자유롭게 변경할 수 있습니다.'
+            : 'Google 계정 이름이 고유 닉네임으로 적용되며, 이름과 등록된 출생연도는 변경할 수 없습니다.'}
         </p>
 
         <form onSubmit={handleSubmit} className="space-y-3.5 text-xs">
@@ -170,16 +192,22 @@ export function ProfileModal({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block font-semibold mb-1 text-[#1f1d1b]">닉네임 (2~12자)</label>
+              <label className="block font-semibold mb-1 text-[#1f1d1b]">
+                닉네임 (Google 실명)
+              </label>
               <input
                 type="text"
                 value={nickname}
-                onChange={(e) => setNickname(e.target.value)}
-                maxLength={12}
-                placeholder="예: 다정한오후"
-                className="w-full p-2.5 border border-[#d5cfc4] rounded-xl text-base sm:text-xs bg-white focus:outline-none focus:border-[#e14b64]"
+                onChange={(e) => !isNicknameLocked && setNickname(e.target.value)}
+                maxLength={24}
+                disabled={isNicknameLocked}
+                placeholder="Google 이름 자동 연동"
+                className="w-full p-2.5 border border-[#d5cfc4] rounded-xl text-base sm:text-xs bg-white focus:outline-none focus:border-[#e14b64] disabled:bg-[#f4f2ee] disabled:text-[#6b665f] disabled:cursor-not-allowed"
                 required
               />
+              <p className="text-[10px] text-[#6b665f] mt-1">
+                {isNicknameLocked ? 'Google 계정 고유 이름 (수정 불가)' : '관리자 테스트: 임의 변경 가능'}
+              </p>
             </div>
 
             <div>
@@ -187,12 +215,20 @@ export function ProfileModal({
               <input
                 type="number"
                 value={birthYear}
-                onChange={(e) => setBirthYear(Number(e.target.value))}
+                onChange={(e) => !isBirthYearLocked && setBirthYear(Number(e.target.value))}
                 min={1980}
                 max={2005}
-                className="w-full p-2.5 border border-[#d5cfc4] rounded-xl text-base sm:text-xs bg-white tabular-nums focus:outline-none focus:border-[#e14b64]"
+                disabled={isBirthYearLocked}
+                className="w-full p-2.5 border border-[#d5cfc4] rounded-xl text-base sm:text-xs bg-white tabular-nums focus:outline-none focus:border-[#e14b64] disabled:bg-[#f4f2ee] disabled:text-[#6b665f] disabled:cursor-not-allowed"
                 required
               />
+              <p className="text-[10px] text-[#6b665f] mt-1">
+                {isBirthYearLocked
+                  ? '고유 출생연도 (수정 불가)'
+                  : isAdmin
+                  ? '관리자 테스트: 임의 변경 가능'
+                  : '최초 등록 후 변경할 수 없습니다'}
+              </p>
             </div>
           </div>
 

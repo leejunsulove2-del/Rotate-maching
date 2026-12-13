@@ -22,12 +22,28 @@ export interface UserProfile {
   dailyJoinCount: number;
   blockedUntil: number;
   blockReason: string;
+  blockedByName?: string;
+  blockedByUid?: string;
+  lastReportId?: string;
   pendingRoundRoomId?: string;
   pendingRoundNumber?: number;
   pendingRoundEndTime?: number;
   pendingRoundMessaged?: boolean;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
+}
+
+export interface UserReport {
+  id: string;
+  roomId: string;
+  reporterUid: string;
+  reporterName: string;
+  targetUid: string;
+  targetName: string;
+  reason: string;
+  blockedUntil: number;
+  status: 'active' | 'resolved';
+  createdAt?: Timestamp;
 }
 
 export interface Room {

@@ -16,6 +16,10 @@ service cloud.firestore {
       return id is string && id.size() >= 3 && id.size() <= 260 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidReportId(id) {
+      return id is string && id.size() >= 3 && id.size() <= 260 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -55,11 +59,12 @@ service cloud.firestore {
           'uid', 'nickname', 'birthYear', 'gender', 'bio', 'height', 'job',
           'region', 'salary', 'childrenPreference', 'avatarIndex', 'photoUrl',
           'participatedCount', 'matchedCount', 'dailyJoinDate', 'dailyJoinCount',
-          'blockedUntil', 'blockReason', 'pendingRoundRoomId', 'pendingRoundNumber',
+          'blockedUntil', 'blockReason', 'blockedByName', 'blockedByUid', 'lastReportId',
+          'pendingRoundRoomId', 'pendingRoundNumber',
           'pendingRoundEndTime', 'pendingRoundMessaged', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.uid)
-        && data.nickname is string && data.nickname.size() >= 2 && data.nickname.size() <= 12
+        && data.nickname is string && data.nickname.size() >= 2 && data.nickname.size() <= 24
         && data.birthYear is int && data.birthYear >= 1980 && data.birthYear <= 2005
         && data.gender in ['male', 'female']
         && data.bio is string && data.bio.size() <= 100
@@ -73,9 +78,12 @@ service cloud.firestore {
         && data.participatedCount is int && data.participatedCount >= 0
         && data.matchedCount is int && data.matchedCount >= 0
         && data.dailyJoinDate is string && data.dailyJoinDate.size() <= 10
-        && data.dailyJoinCount is int && data.dailyJoinCount >= 0 && data.dailyJoinCount <= 5
+        && data.dailyJoinCount is int && data.dailyJoinCount >= 0 && data.dailyJoinCount <= 10000
         && data.blockedUntil is int && data.blockedUntil >= 0
         && data.blockReason is string && data.blockReason.size() <= 120
+        && (!('blockedByName' in data) || (data.blockedByName is string && data.blockedByName.size() <= 24))
+        && (!('blockedByUid' in data) || (data.blockedByUid is string && data.blockedByUid.size() <= 128))
+        && (!('lastReportId' in data) || (data.lastReportId is string && data.lastReportId.size() <= 260))
         && (!('pendingRoundRoomId' in data) || (data.pendingRoundRoomId is string && data.pendingRoundRoomId.size() <= 128))
         && (!('pendingRoundNumber' in data) || (data.pendingRoundNumber is int && data.pendingRoundNumber >= 0))
         && (!('pendingRoundEndTime' in data) || (data.pendingRoundEndTime is int && data.pendingRoundEndTime >= 0))
@@ -123,7 +131,7 @@ service cloud.firestore {
       return data.keys().hasAll(['uid', 'nickname', 'birthYear', 'gender', 'avatarIndex', 'joinedAt'])
         && data.keys().hasOnly(['uid', 'nickname', 'birthYear', 'gender', 'avatarIndex', 'photoUrl', 'joinedAt'])
         && isValidId(data.uid)
-        && data.nickname is string && data.nickname.size() >= 2 && data.nickname.size() <= 12
+        && data.nickname is string && data.nickname.size() >= 2 && data.nickname.size() <= 24
         && data.birthYear is int && data.birthYear >= 1980 && data.birthYear <= 2005
         && data.gender in ['male', 'female']
         && data.avatarIndex is int && data.avatarIndex >= 0 && data.avatarIndex <= 7
@@ -148,7 +156,7 @@ service cloud.firestore {
       return data.keys().hasAll(['senderId', 'senderName', 'text', 'createdAt'])
         && data.keys().hasOnly(['senderId', 'senderName', 'text', 'createdAt'])
         && isValidId(data.senderId)
-        && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 12
+        && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 30
         && data.text is string && data.text.size() >= 1 && data.text.size() <= 500
         && data.createdAt is timestamp;
     }
@@ -172,6 +180,27 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidUserReport(data) {
+      return data.keys().hasAll([
+          'id', 'roomId', 'reporterUid', 'reporterName',
+          'targetUid', 'targetName', 'reason', 'blockedUntil', 'status', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'roomId', 'reporterUid', 'reporterName',
+          'targetUid', 'targetName', 'reason', 'blockedUntil', 'status', 'createdAt'
+        ])
+        && isValidReportId(data.id)
+        && isValidId(data.roomId)
+        && isValidId(data.reporterUid)
+        && data.reporterName is string && data.reporterName.size() >= 1 && data.reporterName.size() <= 24
+        && isValidId(data.targetUid)
+        && data.targetName is string && data.targetName.size() >= 1 && data.targetName.size() <= 24
+        && data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 120
+        && data.blockedUntil is int && data.blockedUntil > 0
+        && data.status in ['active', 'resolved']
+        && data.createdAt is timestamp;
+    }
+
     // 4. Users Collection (Public Dating Profile + Stats, PII-free)
     match /users/{userId} {
       allow get: if isVerifiedUser() && isValidId(userId);
@@ -184,6 +213,8 @@ service cloud.firestore {
         && incoming().matchedCount == 0
         && incoming().dailyJoinCount == 0
         && incoming().blockedUntil == 0
+        && (!('blockedByName' in incoming()) || incoming().blockedByName == '')
+        && (!('blockedByUid' in incoming()) || incoming().blockedByUid == '')
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isVerifiedUser()
@@ -195,12 +226,16 @@ service cloud.firestore {
         && (
           isAdmin() || (
             isOwner(userId) && (
-              // Action 1: Edit profile fields (stats/penalty immutable)
-              incoming().diff(existing()).affectedKeys().hasOnly([
-                'nickname', 'birthYear', 'gender', 'bio', 'height', 'job',
-                'region', 'salary', 'childrenPreference', 'avatarIndex', 'photoUrl', 'updatedAt'
-              ]) ||
-              // Action 2: Join room stats & daily 5-room limit enforcement
+              // Action 1: Edit profile fields (nickname, birthYear, stats, and penalty immutable for non-admins)
+              (
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'gender', 'bio', 'height', 'job',
+                  'region', 'salary', 'childrenPreference', 'avatarIndex', 'photoUrl', 'updatedAt'
+                ])
+                && incoming().nickname == existing().nickname
+                && incoming().birthYear == existing().birthYear
+              ) ||
+              // Action 2: Join room stats (Male max 5/day, Female unlimited)
               (
                 incoming().diff(existing()).affectedKeys().hasOnly([
                   'participatedCount', 'dailyJoinDate', 'dailyJoinCount',
@@ -210,7 +245,9 @@ service cloud.firestore {
                 && incoming().participatedCount == existing().participatedCount + 1
                 && (
                   (incoming().dailyJoinDate != existing().dailyJoinDate && incoming().dailyJoinCount == 1) ||
-                  (incoming().dailyJoinDate == existing().dailyJoinDate && incoming().dailyJoinCount == existing().dailyJoinCount + 1 && incoming().dailyJoinCount <= 5)
+                  (incoming().dailyJoinDate == existing().dailyJoinDate && incoming().dailyJoinCount == existing().dailyJoinCount + 1 && (
+                    existing().gender == 'female' || incoming().dailyJoinCount <= 5
+                  ))
                 )
               ) ||
               // Action 3: Track active round check-in/message state
@@ -232,6 +269,25 @@ service cloud.firestore {
                 && incoming().matchedCount == existing().matchedCount + 1
               )
             )
+          ) || (
+            // Action 6: Bad-user report penalty (12-hour matching block by verified room co-participant)
+            userId != request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'blockedUntil', 'blockReason', 'blockedByName', 'blockedByUid', 'lastReportId', 'updatedAt'
+            ])
+            && incoming().blockedByUid == request.auth.uid
+            && (
+              incoming().blockedUntil == existing().blockedUntil || (
+                incoming().blockedUntil >= existing().blockedUntil
+                && incoming().blockedUntil <= request.time.toMillis() + 43500000
+                && incoming().blockedUntil >= request.time.toMillis() + 42900000
+              )
+            )
+            && 'lastReportId' in incoming()
+            && isValidReportId(incoming().lastReportId)
+            && existsAfter(/databases/$(database)/documents/reports/$(incoming().lastReportId))
+            && getAfter(/databases/$(database)/documents/reports/$(incoming().lastReportId)).data.reporterUid == request.auth.uid
+            && getAfter(/databases/$(database)/documents/reports/$(incoming().lastReportId)).data.targetUid == userId
           )
         );
 
@@ -257,6 +313,38 @@ service cloud.firestore {
           && incoming().userId == userId
           && incoming().createdAt == request.time;
       }
+    }
+
+    // 4.2 Bad User Reports Collection (Co-participant creates, Admin resolves/lists)
+    match /reports/{reportId} {
+      allow get: if isAdmin() || (
+        isVerifiedUser()
+        && isValidReportId(reportId)
+        && existing().reporterUid == request.auth.uid
+      );
+      allow list: if isAdmin() || (
+        isVerifiedUser()
+        && existing().reporterUid == request.auth.uid
+      );
+      allow create: if isVerifiedUser()
+        && isValidReportId(reportId)
+        && isValidUserReport(incoming())
+        && incoming().id == reportId
+        && incoming().reporterUid == request.auth.uid
+        && incoming().targetUid != request.auth.uid
+        && incoming().status == 'active'
+        && incoming().createdAt == request.time
+        && incoming().blockedUntil <= request.time.toMillis() + 43500000
+        && exists(/databases/$(database)/documents/rooms/$(incoming().roomId)/participants/$(request.auth.uid))
+        && exists(/databases/$(database)/documents/rooms/$(incoming().roomId)/participants/$(incoming().targetUid));
+      allow update: if isAdmin()
+        && isValidReportId(reportId)
+        && isValidUserReport(incoming())
+        && incoming().id == existing().id
+        && incoming().reporterUid == existing().reporterUid
+        && incoming().targetUid == existing().targetUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status']);
     }
 
     // 4.5 Admins Marker Collection (read-own-status only, write via console only)

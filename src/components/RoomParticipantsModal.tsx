@@ -24,9 +24,10 @@ export function RoomParticipantsModal({
   const [loading, setLoading] = useState(false);
 
   const hasLocalParticipants = Boolean(localParticipants);
+  const roomId = room?.id || null;
 
   useEffect(() => {
-    if (!room) {
+    if (!roomId) {
       setParticipants([]);
       return;
     }
@@ -43,8 +44,8 @@ export function RoomParticipantsModal({
     }
 
     setLoading(true);
-    const path = `rooms/${room.id}/participants`;
-    const q = query(collection(db, 'rooms', room.id, 'participants'), limit(100));
+    const path = `rooms/${roomId}/participants`;
+    const q = query(collection(db, 'rooms', roomId, 'participants'), limit(100));
     const unsub = onSnapshot(
       q,
       (snap) => {
@@ -61,7 +62,7 @@ export function RoomParticipantsModal({
     );
 
     return unsub;
-  }, [room, isLocalPreview, localParticipants]);
+  }, [roomId, isLocalPreview, localParticipants]);
 
   if (!room) return null;
 

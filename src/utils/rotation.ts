@@ -282,3 +282,36 @@ export function computeAllSessionPartners(
   }
   return Array.from(seen.values());
 }
+
+/**
+ * Derives an immutable nickname from the user's Google account displayName (2..24 chars).
+ */
+export function deriveGoogleNickname(
+  displayName?: string | null,
+  email?: string | null,
+  uid?: string
+): string {
+  const cleaned = (displayName || '').trim().replace(/\s+/g, ' ');
+  if (cleaned.length >= 2) {
+    return cleaned.slice(0, 24);
+  }
+  if (cleaned.length === 1) {
+    return `${cleaned}님`;
+  }
+  const emailLocal = (email || '').split('@')[0].trim().replace(/\s+/g, '');
+  if (emailLocal.length >= 2) {
+    return emailLocal.slice(0, 24);
+  }
+  return `회원_${(uid || '0000').slice(0, 4)}`;
+}
+
+/**
+ * Formats remaining milliseconds as HH:MM (e.g. 11:59) for 12-hour report blocks.
+ */
+export function formatRemainingHHMM(ms: number): string {
+  const safeMs = Math.max(0, ms);
+  const totalMinutes = Math.ceil(safeMs / 60000);
+  const hours = Math.floor(totalMinutes / 60);
+  const mins = totalMinutes % 60;
+  return `${String(hours).padStart(2, '0')}:${String(mins).padStart(2, '0')}`;
+}

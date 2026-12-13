@@ -19,6 +19,7 @@ import {
   setDoc,
   updateDoc,
   where,
+  writeBatch,
 } from 'firebase/firestore';
 import {
   Ban,
@@ -28,17 +29,20 @@ import {
   Plus,
   RotateCcw,
   Shield,
+  ShieldCheck,
   Sparkles,
   UserCheck,
   Users,
 } from 'lucide-react';
 import { auth, db, googleProvider, handleFirestoreError, OperationType } from './firebase';
-import type { Gender, Room, RoomParticipant, RoomStatus, UserProfile } from './types';
+import type { Gender, Room, RoomParticipant, RoomStatus, UserProfile, UserReport } from './types';
 import { getDeterministicAvatarIndex, getUserAvatarUrl, resolveUserPhotoUrl } from './utils/avatars';
 import { createBotPresetRoster, type BotPreset } from './utils/botSimulator';
 import {
   buildAllowedBirthYears,
   computeGenderQuota,
+  deriveGoogleNickname,
+  formatRemainingHHMM,
   getEffectiveRoomStatus,
   getHourlyScheduledBlueprints,
   getKstDateString,
@@ -109,6 +113,18 @@ export default function App() {
     Record<string, { participants: RoomParticipant[]; profiles: Record<string, UserProfile> }>
   >({});
 
+  // Admin test profile & reporting/block management states
+  const [adminPreviewProfile, setAdminPreviewProfile] = useState<UserProfile>(
+    LOCAL_ADMIN_PREVIEW_PROFILE
+  );
+  const [adminUserProfileOverride, setAdminUserProfileOverride] = useState<{
+    nickname?: string;
+    birthYear?: number;
+  } | null>(null);
+  const [reportedUids, setReportedUids] = useState<string[]>([]);
+  const [adminBlockedUsers, setAdminBlockedUsers] = useState<UserProfile[]>([]);
+  const [adminActiveReports, setAdminActiveReports] = useState<UserReport[]>([]);
+
   const [filter, setFilter] = useState<'all' | 'live' | 'wait' | 'end'>('all');
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
@@ -127,6 +143,21 @@ export default function App() {
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const ensuredHourSlotRef = useRef<string>('');
+  const [roomsInitialLoaded, setRoomsInitialLoaded] = useState(false);
+  const roomsRef = useRef<Room[]>([]);
+  roomsRef.current = rooms;
+  const isAdminRef = useRef(isAdmin);
+  isAdminRef.current = isAdmin;
+  const localAdminDeletedIdsRef = useRef(localAdminDeletedIds);
+  localAdminDeletedIdsRef.current = localAdminDeletedIds;
+
+  const firebaseUid = firebaseUser?.uid || null;
+  const firebaseEmail = firebaseUser?.email || null;
+  const firebaseEmailVerified = Boolean(firebaseUser?.emailVerified);
+  const userBirthYear = userProfile?.birthYear ?? null;
+
+  const currentHourDate = new Date(nowMs);
+  const currentHourKey = `${currentHourDate.getFullYear()}-${currentHourDate.getMonth()}-${currentHourDate.getDate()}-${currentHourDate.getHours()}`;
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
@@ -152,6 +183,7 @@ export default function App() {
         setFirebaseUser(null);
         setUserProfile(null);
         setHasFirestoreAdminAccess(false);
+        setRoomsInitialLoaded(false);
         setAuthReady(true);
         return;
       }
@@ -160,6 +192,7 @@ export default function App() {
         setUserProfile(null);
         setActiveRoom(null);
         setRooms([]);
+        setRoomsInitialLoaded(false);
         setHasFirestoreAdminAccess(false);
       }
       setAuthReady(true);
@@ -169,18 +202,18 @@ export default function App() {
 
   // Verify whether current Google user has Firestore admin privileges
   useEffect(() => {
-    if (!authReady || !firebaseUser) {
+    if (!authReady || !firebaseUid) {
       setHasFirestoreAdminAccess(false);
       return;
     }
 
-    if (firebaseUser.email === 'leejunsulove2@gmail.com') {
+    if (firebaseEmail === 'leejunsulove2@gmail.com') {
       setHasFirestoreAdminAccess(true);
       return;
     }
 
     let cancelled = false;
-    getDoc(doc(db, 'admins', firebaseUser.uid))
+    getDoc(doc(db, 'admins', firebaseUid))
       .then((snap) => {
         if (!cancelled) {
           setHasFirestoreAdminAccess(snap.exists());
@@ -193,21 +226,21 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [authReady, firebaseUser]);
+  }, [authReady, firebaseUid, firebaseEmail]);
 
   // 2. Real-time User Profile Listener & Pending Round Penalty Check
   useEffect(() => {
-    if (!authReady || !firebaseUser) return;
+    if (!authReady || !firebaseUid) return;
 
     setProfileLoading(true);
-    const userPath = `users/${firebaseUser.uid}`;
+    const userPath = `users/${firebaseUid}`;
     const unsub = onSnapshot(
-      doc(db, 'users', firebaseUser.uid),
+      doc(db, 'users', firebaseUid),
       async (snap) => {
         setProfileLoading(false);
         if (!snap.exists()) {
           setUserProfile(null);
-          if (!isAdmin) {
+          if (!isAdminRef.current) {
             setIsFirstProfileSetup(true);
             setShowProfileModal(true);
           }
@@ -230,7 +263,7 @@ export default function App() {
             profile.pendingRoundEndTime + 24 * 60 * 60 * 1000
           );
           try {
-            await updateDoc(doc(db, 'users', firebaseUser.uid), {
+            await updateDoc(doc(db, 'users', firebaseUid), {
               blockedUntil: penaltyUntil,
               blockReason: `Round ${profile.pendingRoundNumber || 1} 미발화 불량이용자 처리 (1일 이용 제한)`,
               pendingRoundRoomId: '',
@@ -251,23 +284,62 @@ export default function App() {
     );
 
     return unsub;
-  }, [authReady, firebaseUser, isAdmin]);
+  }, [authReady, firebaseUid]);
+
+  // Admin Listener: Monitor blocked users & active reports for instant unblocking
+  useEffect(() => {
+    if (!authReady || !firebaseUid || !isAdmin || !hasFirestoreAdminAccess) {
+      setAdminBlockedUsers([]);
+      setAdminActiveReports([]);
+      return;
+    }
+
+    const qUsers = query(
+      collection(db, 'users'),
+      where('blockedUntil', '>', 0),
+      limit(50)
+    );
+    const unsubUsers = onSnapshot(
+      qUsers,
+      (snap) => {
+        setAdminBlockedUsers(snap.docs.map((d) => d.data() as UserProfile));
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'users')
+    );
+
+    const qReports = query(collection(db, 'reports'), limit(50));
+    const unsubReports = onSnapshot(
+      qReports,
+      (snap) => {
+        const list = snap.docs.map((d) => d.data() as UserReport);
+        setAdminActiveReports(list);
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'reports')
+    );
+
+    return () => {
+      unsubUsers();
+      unsubReports();
+    };
+  }, [authReady, firebaseUid, isAdmin, hasFirestoreAdminAccess]);
 
   // 3. Automatic Hourly Room Creation (88~00, 90~94, 90~96, 92~98, 96~00)
-  // Creates both current-hour room and 1-hour-ahead room automatically each hour.
+  // Waits for initial rooms snapshot and only creates rooms missing from the current snapshot.
   const ensureHourlyRooms = useCallback(
-    async (targetNowMs: number) => {
-      if (!authReady || !firebaseUser?.emailVerified) return;
-
-      const d = new Date(targetNowMs);
-      const hourKey = `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}-${d.getHours()}`;
+    async (hourKey: string, birthYearForFilter: number | null, canCreateAllBands: boolean) => {
+      if (!authReady || !firebaseUid || !firebaseEmailVerified || !roomsInitialLoaded) return;
       if (ensuredHourSlotRef.current === hourKey) return;
       ensuredHourSlotRef.current = hourKey;
 
-      const deletedSet = new Set(localAdminDeletedIds);
-      const blueprints = getHourlyScheduledBlueprints(targetNowMs);
+      const deletedSet = new Set(localAdminDeletedIdsRef.current);
+      const loadedIds = new Set(roomsRef.current.map((r) => r.id));
+      const blueprints = getHourlyScheduledBlueprints(Date.now());
+
       for (const bp of blueprints) {
-        if (deletedSet.has(bp.id)) continue;
+        if (deletedSet.has(bp.id) || loadedIds.has(bp.id)) continue;
+        if (!canCreateAllBands && birthYearForFilter !== null && !bp.allowedBirthYears.includes(birthYearForFilter)) {
+          continue;
+        }
         const roomRef = doc(db, 'rooms', bp.id);
         const path = `rooms/${bp.id}`;
         try {
@@ -298,44 +370,58 @@ export default function App() {
         }
       }
     },
-    [authReady, firebaseUser, localAdminDeletedIds]
+    [authReady, firebaseUid, firebaseEmailVerified, roomsInitialLoaded]
   );
 
   useEffect(() => {
-    if (!authReady || !firebaseUser) return;
-    if (!userProfile && !(isAdmin && hasFirestoreAdminAccess)) return;
-    ensureHourlyRooms(nowMs);
-  }, [authReady, firebaseUser, userProfile, isAdmin, hasFirestoreAdminAccess, nowMs, ensureHourlyRooms]);
+    if (!authReady || !firebaseUid || !roomsInitialLoaded) return;
+    const canCreateAll = isAdmin && hasFirestoreAdminAccess;
+    if (userBirthYear === null && !canCreateAll) return;
+    ensureHourlyRooms(currentHourKey, userBirthYear, canCreateAll);
+  }, [
+    authReady,
+    firebaseUid,
+    roomsInitialLoaded,
+    userBirthYear,
+    isAdmin,
+    hasFirestoreAdminAccess,
+    currentHourKey,
+    ensureHourlyRooms,
+  ]);
 
   // 4. Real-Time Rooms Listener (Authenticated users & Admins)
   useEffect(() => {
-    if (!authReady || !firebaseUser) {
+    if (!authReady || !firebaseUid) {
       setRooms([]);
+      setRoomsInitialLoaded(false);
       return;
     }
 
     const canListAllAsAdmin = isAdmin && hasFirestoreAdminAccess;
 
-    if (!canListAllAsAdmin && !userProfile) {
+    if (!canListAllAsAdmin && userBirthYear === null) {
       setRooms([]);
+      setRoomsInitialLoaded(false);
       return;
     }
 
     setRoomsLoading(true);
+    setRoomsInitialLoaded(false);
     const roomsPath = 'rooms';
 
     const q = canListAllAsAdmin
-      ? query(collection(db, 'rooms'), orderBy('startTime', 'desc'), limit(100))
+      ? query(collection(db, 'rooms'), orderBy('startTime', 'desc'), limit(40))
       : query(
           collection(db, 'rooms'),
-          where('allowedBirthYears', 'array-contains', userProfile!.birthYear),
-          limit(120)
+          where('allowedBirthYears', 'array-contains', userBirthYear!),
+          limit(40)
         );
 
     const unsub = onSnapshot(
       q,
       (snap) => {
         setRoomsLoading(false);
+        setRoomsInitialLoaded(true);
         const list = snap.docs
           .map((d) => d.data() as Room)
           .sort((a, b) => b.startTime - a.startTime);
@@ -348,7 +434,7 @@ export default function App() {
     );
 
     return unsub;
-  }, [authReady, firebaseUser, userProfile, isAdmin, hasFirestoreAdminAccess]);
+  }, [authReady, firebaseUid, userBirthYear, isAdmin, hasFirestoreAdminAccess]);
 
   // Google Sign-In
   const handleGoogleLogin = async () => {
@@ -375,7 +461,7 @@ export default function App() {
     showToast('로그아웃 되었습니다.');
   };
 
-  // Save User Profile
+  // Save User Profile (Google Name + BirthYear locked for normal users; editable for Admin)
   const handleSaveProfile = async (formData: {
     nickname: string;
     birthYear: number;
@@ -388,6 +474,26 @@ export default function App() {
     childrenPreference: string;
     photoUrl: string;
   }) => {
+    // Admin preview mode without Google login: allow editing test profile freely
+    if (!firebaseUser && isAdmin) {
+      setAdminPreviewProfile((prev) => ({
+        ...prev,
+        nickname: formData.nickname,
+        birthYear: formData.birthYear,
+        gender: formData.gender,
+        bio: formData.bio,
+        height: formData.height,
+        job: formData.job,
+        region: formData.region,
+        salary: formData.salary,
+        childrenPreference: formData.childrenPreference,
+        photoUrl: formData.photoUrl,
+      }));
+      setShowProfileModal(false);
+      showToast('관리자 테스트 프로필(닉네임·출생연도)이 변경되었습니다.');
+      return;
+    }
+
     if (!firebaseUser) return;
 
     const uid = firebaseUser.uid;
@@ -399,9 +505,12 @@ export default function App() {
     try {
       const existingSnap = await getDoc(userRef);
       if (!existingSnap.exists()) {
+        const initialNickname = isAdmin
+          ? formData.nickname
+          : deriveGoogleNickname(firebaseUser.displayName, firebaseUser.email, uid);
         await setDoc(userRef, {
           uid,
-          nickname: formData.nickname,
+          nickname: initialNickname,
           birthYear: formData.birthYear,
           gender: formData.gender,
           bio: formData.bio,
@@ -418,10 +527,12 @@ export default function App() {
           dailyJoinCount: 0,
           blockedUntil: 0,
           blockReason: '',
+          blockedByName: '',
+          blockedByUid: '',
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
-      } else {
+      } else if (isAdmin && hasFirestoreAdminAccess) {
         await updateDoc(userRef, {
           nickname: formData.nickname,
           birthYear: formData.birthYear,
@@ -436,6 +547,27 @@ export default function App() {
           photoUrl: formData.photoUrl,
           updatedAt: serverTimestamp(),
         });
+      } else {
+        // Non-Firestore-admin users cannot mutate nickname/birthYear in Firestore
+        await updateDoc(userRef, {
+          gender: formData.gender,
+          bio: formData.bio,
+          height: formData.height,
+          job: formData.job,
+          region: formData.region,
+          salary: formData.salary,
+          childrenPreference: formData.childrenPreference,
+          avatarIndex,
+          photoUrl: formData.photoUrl,
+          updatedAt: serverTimestamp(),
+        });
+
+        if (isAdmin) {
+          setAdminUserProfileOverride({
+            nickname: formData.nickname,
+            birthYear: formData.birthYear,
+          });
+        }
       }
 
       await setDoc(privateRef, {
@@ -479,6 +611,145 @@ export default function App() {
     [firebaseUser, showToast]
   );
 
+  // Bad-user report (12-hour matching block)
+  const handleReportUser = useCallback(
+    async (target: { uid: string; nickname: string; roomId: string; reason: string }) => {
+      const untilMs = Date.now() + 12 * 60 * 60 * 1000;
+      const reporterName = (userProfile?.nickname || adminPreviewProfile.nickname).slice(0, 24);
+
+      if (target.roomId.startsWith('test-') || !firebaseUser) {
+        setReportedUids((prev) => (prev.includes(target.uid) ? prev : [...prev, target.uid]));
+        setTestRoomBots((prev) => {
+          const entry = prev[target.roomId];
+          if (!entry || !entry.profiles[target.uid]) return prev;
+          return {
+            ...prev,
+            [target.roomId]: {
+              ...entry,
+              profiles: {
+                ...entry.profiles,
+                [target.uid]: {
+                  ...entry.profiles[target.uid],
+                  blockedUntil: untilMs,
+                  blockReason: target.reason.slice(0, 120),
+                  blockedByName: reporterName,
+                  blockedByUid: firebaseUser?.uid || adminPreviewProfile.uid,
+                },
+              },
+            },
+          };
+        });
+        showToast(`${target.nickname}님을 신고하여 12시간 매칭제한이 적용되었습니다.`);
+        return;
+      }
+
+      const reportId = `${target.roomId}_${firebaseUser.uid}_${target.uid}`;
+      const targetRef = doc(db, 'users', target.uid);
+      const reportRef = doc(db, 'reports', reportId);
+
+      try {
+        const targetSnap = await getDoc(targetRef);
+        const existingBlockedUntil = targetSnap.exists()
+          ? ((targetSnap.data() as UserProfile).blockedUntil || 0)
+          : 0;
+        const nextBlockedUntil = Math.max(existingBlockedUntil, untilMs);
+
+        const batch = writeBatch(db);
+        batch.set(reportRef, {
+          id: reportId,
+          roomId: target.roomId,
+          reporterUid: firebaseUser.uid,
+          reporterName,
+          targetUid: target.uid,
+          targetName: target.nickname.slice(0, 24),
+          reason: target.reason.slice(0, 120),
+          blockedUntil: nextBlockedUntil,
+          status: 'active',
+          createdAt: serverTimestamp(),
+        });
+        batch.update(targetRef, {
+          blockedUntil: nextBlockedUntil,
+          blockReason: target.reason.slice(0, 120),
+          blockedByName: reporterName,
+          blockedByUid: firebaseUser.uid,
+          lastReportId: reportId,
+          updatedAt: serverTimestamp(),
+        });
+        await batch.commit();
+        setReportedUids((prev) => (prev.includes(target.uid) ? prev : [...prev, target.uid]));
+        showToast(`${target.nickname}님을 불량이용자로 신고하여 12시간 매칭제한을 적용했습니다.`);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, `reports/${reportId}`);
+      }
+    },
+    [firebaseUser, userProfile, adminPreviewProfile, showToast]
+  );
+
+  // Admin: Instant Unblock any restricted user
+  const handleAdminUnblockUser = useCallback(
+    async (targetUid: string) => {
+      // Unblock test-room bots if target is a bot
+      setTestRoomBots((prev) => {
+        let changed = false;
+        const next = { ...prev };
+        Object.keys(next).forEach((rId) => {
+          if (next[rId].profiles[targetUid]) {
+            changed = true;
+            next[rId] = {
+              ...next[rId],
+              profiles: {
+                ...next[rId].profiles,
+                [targetUid]: {
+                  ...next[rId].profiles[targetUid],
+                  blockedUntil: 0,
+                  blockReason: '',
+                  blockedByName: '',
+                  blockedByUid: '',
+                },
+              },
+            };
+          }
+        });
+        return changed ? next : prev;
+      });
+
+      if (!firebaseUser || !hasFirestoreAdminAccess) {
+        showToast(
+          targetUid.startsWith('bot_')
+            ? '테스트 참가자의 매칭제한이 즉시 해제되었습니다.'
+            : '실제 사용자 DB 해제는 관리자 Google 계정으로 로그인 시 즉시 반영됩니다.'
+        );
+        return;
+      }
+
+      const path = `users/${targetUid}`;
+      try {
+        const batch = writeBatch(db);
+        batch.update(doc(db, 'users', targetUid), {
+          blockedUntil: 0,
+          blockReason: '',
+          blockedByName: '',
+          blockedByUid: '',
+          pendingRoundRoomId: '',
+          pendingRoundNumber: 0,
+          pendingRoundEndTime: 0,
+          pendingRoundMessaged: true,
+          updatedAt: serverTimestamp(),
+        });
+        adminActiveReports
+          .filter((r) => r.targetUid === targetUid && r.status === 'active')
+          .forEach((r) => {
+            batch.update(doc(db, 'reports', r.id), { status: 'resolved' });
+          });
+        await batch.commit();
+        showToast('매칭제한이 즉시 해제되었습니다.');
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, path);
+      }
+    },
+    [firebaseUser, hasFirestoreAdminAccess, adminActiveReports, showToast]
+  );
+
   // Admin: Reset own test block/daily quota
   const handleAdminResetSelfTestState = async () => {
     if (!firebaseUser || !userProfile || !hasFirestoreAdminAccess) return;
@@ -487,6 +758,8 @@ export default function App() {
       await updateDoc(doc(db, 'users', firebaseUser.uid), {
         blockedUntil: 0,
         blockReason: '',
+        blockedByName: '',
+        blockedByUid: '',
         dailyJoinCount: 0,
         pendingRoundRoomId: '',
         pendingRoundNumber: 0,
@@ -535,8 +808,12 @@ export default function App() {
     }
 
     if (userProfile.blockedUntil > Date.now()) {
-      const remain = formatRemainingDuration(userProfile.blockedUntil - Date.now());
-      showToast(`불량이용자 제재 중입니다. 해제까지 ${remain} 남았습니다.`);
+      const remain = formatRemainingHHMM(userProfile.blockedUntil - Date.now());
+      if (userProfile.blockedByName) {
+        showToast(`${userProfile.blockedByName}님의 신고로 매칭제한(남은시간 ${remain})되었습니다.`);
+      } else {
+        showToast(`이용 제한 중입니다. 해제까지 ${remain} 남았습니다.`);
+      }
       return;
     }
 
@@ -553,9 +830,14 @@ export default function App() {
       return;
     }
 
+    const effectiveBirthYear =
+      isAdmin && adminUserProfileOverride?.birthYear
+        ? adminUserProfileOverride.birthYear
+        : userProfile.birthYear;
+
     if (
-      userProfile.birthYear < room.minBirthYear ||
-      userProfile.birthYear > room.maxBirthYear
+      !isAdmin &&
+      (effectiveBirthYear < room.minBirthYear || effectiveBirthYear > room.maxBirthYear)
     ) {
       showToast(
         `참여 가능한 출생연도(${room.minBirthYear}~${room.maxBirthYear}년생)가 아닙니다.`
@@ -597,7 +879,8 @@ export default function App() {
         const todayKst = getKstDateString();
         const todayCount =
           latestUser.dailyJoinDate === todayKst ? latestUser.dailyJoinCount : 0;
-        if (todayCount >= 5) {
+        const hasUnlimitedJoins = isAdmin || latestUser.gender === 'female';
+        if (!hasUnlimitedJoins && todayCount >= 5) {
           throw new Error('DAILY_LIMIT_REACHED');
         }
 
@@ -620,8 +903,8 @@ export default function App() {
         tx.update(roomRef, roomUpdate);
         tx.set(participantRef, {
           uid: latestUser.uid,
-          nickname: latestUser.nickname,
-          birthYear: latestUser.birthYear,
+          nickname: (isAdmin && adminUserProfileOverride?.nickname) || latestUser.nickname,
+          birthYear: effectiveBirthYear,
           gender: latestUser.gender,
           avatarIndex: latestUser.avatarIndex,
           photoUrl: latestUser.photoUrl || '',
@@ -640,9 +923,9 @@ export default function App() {
     } catch (err) {
       const code = err instanceof Error ? err.message : '';
       if (code === 'USER_BLOCKED') {
-        showToast('불량이용자 제재 기간 동안에는 입장할 수 없습니다.');
+        showToast('매칭 제한 기간 동안에는 입장할 수 없습니다.');
       } else if (code === 'DAILY_LIMIT_REACHED') {
-        showToast('하루 최대 참여 가능 로테이션 방 개수(5개)를 모두 사용했습니다.');
+        showToast('남성 회원의 하루 최대 참여 가능 횟수(5회)를 모두 사용했습니다.');
       } else if (code === 'MALE_QUOTA_BALANCED') {
         showToast('성비 균형 제한(+1명)으로 현재 남성 입장이 마감되었습니다. 여성 참가자가 늘어나면 입장 가능합니다.');
       } else if (code === 'FEMALE_QUOTA_BALANCED') {
@@ -902,17 +1185,61 @@ export default function App() {
     return merged;
   }, [testRoomBots]);
 
-  const isBlocked = Boolean(userProfile && userProfile.blockedUntil > nowMs);
+  const effectiveUserProfile = useMemo<UserProfile | null>(() => {
+    if (!userProfile) return null;
+    if (isAdmin && adminUserProfileOverride) {
+      return {
+        ...userProfile,
+        nickname: adminUserProfileOverride.nickname || userProfile.nickname,
+        birthYear: adminUserProfileOverride.birthYear || userProfile.birthYear,
+      };
+    }
+    return userProfile;
+  }, [userProfile, isAdmin, adminUserProfileOverride]);
+
+  const isBlocked = Boolean(effectiveUserProfile && effectiveUserProfile.blockedUntil > nowMs);
   const blockRemainingStr =
-    isBlocked && userProfile
-      ? formatRemainingDuration(userProfile.blockedUntil - nowMs)
+    isBlocked && effectiveUserProfile
+      ? formatRemainingDuration(effectiveUserProfile.blockedUntil - nowMs)
+      : '';
+  const blockRemainingHHMM =
+    isBlocked && effectiveUserProfile
+      ? formatRemainingHHMM(effectiveUserProfile.blockedUntil - nowMs)
       : '';
 
   const todayKst = getKstDateString(nowMs);
   const todayUsedCount =
-    userProfile && userProfile.dailyJoinDate === todayKst
-      ? userProfile.dailyJoinCount
+    effectiveUserProfile && effectiveUserProfile.dailyJoinDate === todayKst
+      ? effectiveUserProfile.dailyJoinCount
       : 0;
+
+  const activeBlockedEntries = useMemo(() => {
+    const dbBlocked = adminBlockedUsers
+      .filter((u) => u.blockedUntil > nowMs)
+      .map((u) => ({
+        uid: u.uid,
+        nickname: u.nickname,
+        birthYear: u.birthYear,
+        gender: u.gender,
+        blockedUntil: u.blockedUntil,
+        blockedByName: u.blockedByName || '',
+        blockReason: u.blockReason || '',
+        isBot: false,
+      }));
+    const botBlocked = Object.values(allBotProfiles)
+      .filter((u) => u.blockedUntil > nowMs)
+      .map((u) => ({
+        uid: u.uid,
+        nickname: u.nickname,
+        birthYear: u.birthYear,
+        gender: u.gender,
+        blockedUntil: u.blockedUntil,
+        blockedByName: u.blockedByName || '',
+        blockReason: u.blockReason || '',
+        isBot: true,
+      }));
+    return [...dbBlocked, ...botBlocked];
+  }, [adminBlockedUsers, allBotProfiles, nowMs]);
 
   const visibleRooms = useMemo(() => {
     const recentCutoff = isAdmin ? nowMs - 2 * 60 * 60 * 1000 : nowMs - 60 * 60 * 1000;
@@ -939,7 +1266,7 @@ export default function App() {
   );
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#f8f6f3] text-[#1f1d1b]">
+    <div className="min-h-screen w-full flex flex-col bg-[#f8f6f3] text-[#1f1d1b] overflow-x-clip">
       {/* Toast */}
       {toastMessage && (
         <div className="fixed bottom-6 left-1/2 -translate-x-1/2 bg-[#1f1d1b] text-white px-5 py-3 rounded-full text-xs font-medium shadow-lg z-50 flex items-center gap-2 max-w-[90vw]">
@@ -987,24 +1314,24 @@ export default function App() {
               </button>
             )}
 
-            {firebaseUser && userProfile ? (
+            {firebaseUser && effectiveUserProfile ? (
               <div className="flex items-center gap-1.5 sm:gap-2 bg-[#f4f2ee] px-2 sm:px-2.5 py-1 rounded-xl border border-[#e6e0d6] min-h-[40px]">
                 <img
-                  src={resolveUserPhotoUrl(userProfile)}
-                  alt={userProfile.nickname}
+                  src={resolveUserPhotoUrl(effectiveUserProfile)}
+                  alt={effectiveUserProfile.nickname}
                   referrerPolicy="no-referrer"
                   onError={(e) => {
                     e.currentTarget.src = getUserAvatarUrl(
-                      userProfile.gender,
-                      userProfile.avatarIndex
+                      effectiveUserProfile.gender,
+                      effectiveUserProfile.avatarIndex
                     );
                   }}
                   className="w-7 h-7 rounded-full object-cover object-top border border-[#d5cfc4] shrink-0"
                 />
                 <div className="hidden sm:block text-left text-xs leading-tight">
-                  <p className="font-bold">{userProfile.nickname}</p>
+                  <p className="font-bold">{effectiveUserProfile.nickname}</p>
                   <p className="text-[#6b665f] text-[10px] tabular-nums">
-                    {userProfile.birthYear}년생 · 참여 {userProfile.participatedCount}회 · 매칭 {userProfile.matchedCount}회
+                    {effectiveUserProfile.birthYear}년생 · 참여 {effectiveUserProfile.participatedCount}회 · 매칭 {effectiveUserProfile.matchedCount}회
                   </p>
                 </div>
                 <button
@@ -1062,14 +1389,16 @@ export default function App() {
       </header>
 
       <main className="max-w-[920px] mx-auto px-3.5 sm:px-5 pt-4 sm:pt-6 pb-16 sm:pb-14 flex-1 w-full">
-        {activeRoom && (userProfile || isLocalAdminNoGoogle || (isAdmin && activeRoom.id.startsWith('test-'))) ? (
+        {activeRoom && (effectiveUserProfile || isLocalAdminNoGoogle || (isAdmin && activeRoom.id.startsWith('test-'))) ? (
           <ActiveRoomView
             room={activeRoom}
-            user={userProfile || LOCAL_ADMIN_PREVIEW_PROFILE}
+            user={effectiveUserProfile || adminPreviewProfile}
             isAdmin={isAdmin}
             isLocalAdminPreview={isLocalAdminNoGoogle}
             testBotState={testRoomBots[activeRoom.id]}
+            reportedUids={reportedUids}
             onSyncTestRoomBots={handleSyncTestRoomBots}
+            onReportUser={handleReportUser}
             onDeleteRoom={handleAdminDeleteRoom}
             onExit={() => setActiveRoom(null)}
             onSelectUser={(uid) => setInspectingUid(uid)}
@@ -1082,10 +1411,10 @@ export default function App() {
             <section className="bg-white border border-[#e6e0d6] rounded-[18px] p-5 sm:p-7 mb-5 sm:mb-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 sm:gap-5">
               <div className="max-w-[560px]">
                 <h1 className="text-xl sm:text-2xl font-bold tracking-tight mb-2 text-[#1f1d1b] text-balance">
-                  매 시간 정각, 내 나이대에 맞춰 만나는 실시간 1:1 로테이션 소개팅
+                  실시간 1:1 로테이션 소개팅
                 </h1>
                 <p className="text-[#6b665f] text-xs sm:text-sm leading-relaxed">
-                  Google 인증 후 프로필을 등록하면 본인 출생연도에 맞는 로테이션 방만 열람할 수 있습니다. 성비 균형(+1명 제한)과 하루 5회 참여 제한으로 쾌적한 만남을 유지합니다.
+                  Google 인증을 통한 사용자 확인이 필요합니다. 하루 5회만 참여 가능하니, 신중하게 참여해주세요
                 </p>
               </div>
 
@@ -1097,7 +1426,7 @@ export default function App() {
                 >
                   Google로 시작하기
                 </button>
-              ) : !userProfile ? (
+              ) : !effectiveUserProfile ? (
                 <button
                   type="button"
                   onClick={() => {
@@ -1112,32 +1441,50 @@ export default function App() {
                 <div className="flex sm:block items-center justify-between sm:text-right border-t sm:border-t-0 pt-3 sm:pt-0 border-[#f4f2ee] space-y-0 sm:space-y-1 text-xs">
                   <p className="text-[#6b665f]">오늘 참여한 로테이션 방</p>
                   <p className="text-lg sm:text-xl font-extrabold text-[#1f1d1b] tabular-nums">
-                    {todayUsedCount} / 5개
+                    {isAdmin
+                      ? `무제한 (${todayUsedCount}회)`
+                      : effectiveUserProfile.gender === 'female'
+                      ? `무제한 (${todayUsedCount}회)`
+                      : `${todayUsedCount} / 5개`}
                   </p>
                   <p className="text-[11px] text-[#6b665f] tabular-nums hidden sm:block">
-                    내 출생연도: {userProfile.birthYear}년생
+                    {effectiveUserProfile.nickname} · {effectiveUserProfile.birthYear}년생
                   </p>
                 </div>
               )}
             </section>
 
-            {/* 1-Day Penalty Block Notice */}
-            {isBlocked && userProfile && (
-              <div className="bg-[#fff0f3] border border-[#f5b7c2] rounded-2xl p-4 sm:p-5 mb-5 sm:mb-6 flex flex-wrap items-center justify-between gap-4">
+            {/* Report / Penalty Match Restriction Banner */}
+            {isBlocked && effectiveUserProfile && (
+              <div className="bg-[#fff0f3] border border-[#f5b7c2] rounded-2xl p-4 sm:p-5 mb-5 sm:mb-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div className="flex items-start gap-3">
                   <Ban className="w-5 h-5 text-[#e14b64] shrink-0 mt-0.5" />
                   <div className="space-y-1">
                     <h3 className="text-sm font-bold text-[#8f2438]">
-                      불량이용자 이용 정지 안내 (1일 제한)
+                      {effectiveUserProfile.blockedByName
+                        ? `${effectiveUserProfile.blockedByName}님의 신고로 매칭제한(남은시간 ${blockRemainingHHMM})되었습니다.`
+                        : `매칭제한(남은시간 ${blockRemainingHHMM})되었습니다.`}
                     </h3>
                     <p className="text-xs text-[#8f2438] leading-relaxed">
-                      {userProfile.blockReason || '로테이션 라운드 차례에 채팅을 입력하지 않아 1일간 방 입장이 제한되었습니다.'}
+                      {effectiveUserProfile.blockReason || '불량이용자 신고 또는 라운드 미발화로 인해 매칭이 제한되었습니다.'}
                     </p>
                   </div>
                 </div>
-                <div className="text-right tabular-nums">
-                  <p className="text-[11px] text-[#8f2438]">해제까지 남은 시간</p>
-                  <p className="text-lg font-extrabold text-[#e14b64]">{blockRemainingStr}</p>
+                <div className="flex items-center justify-between sm:justify-end gap-3">
+                  <div className="text-left sm:text-right tabular-nums">
+                    <p className="text-[11px] text-[#8f2438]">해제까지 남은 시간</p>
+                    <p className="text-lg font-extrabold text-[#e14b64]">{blockRemainingStr}</p>
+                  </div>
+                  {isAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => handleAdminUnblockUser(effectiveUserProfile.uid)}
+                      className="bg-[#1c6b3b] hover:bg-[#15522d] text-white px-3.5 py-2.5 rounded-xl text-xs font-bold flex items-center gap-1.5 min-h-[44px] shrink-0"
+                    >
+                      <ShieldCheck className="w-4 h-4" />
+                      <span>즉시 해제</span>
+                    </button>
+                  )}
                 </div>
               </div>
             )}
@@ -1151,7 +1498,7 @@ export default function App() {
                     <div>
                       <h4 className="font-bold text-sm text-[#8a5a00]">관리자 전용 제어판</h4>
                       <p className="text-xs text-[#a37000]">
-                        전체 연령대 로테이션 방을 조회·관리하거나 봇 테스트 방을 생성할 수 있습니다.
+                        전체 연령대 로테이션 방 관리, 테스트 방 생성, 닉네임·출생연도 변경 및 신고 제재 해제가 가능합니다.
                       </p>
                     </div>
                   </div>
@@ -1175,6 +1522,17 @@ export default function App() {
                       <span>새 로테이션 방 만들기</span>
                     </button>
 
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsFirstProfileSetup(false);
+                        setShowProfileModal(true);
+                      }}
+                      className="w-full sm:w-auto justify-center bg-white border border-[#e6cfa3] text-[#1f1d1b] hover:bg-[#fffdf8] px-3.5 py-2.5 rounded-xl text-xs font-bold flex items-center gap-1.5 min-h-[44px]"
+                    >
+                      <span>테스트 닉네임·나이 변경</span>
+                    </button>
+
                     {hasFirestoreAdminAccess && userProfile && (
                       <button
                         type="button"
@@ -1188,10 +1546,47 @@ export default function App() {
                   </div>
                 </div>
 
+                {/* Admin Instant Unblock List */}
+                {activeBlockedEntries.length > 0 && (
+                  <div className="bg-white/90 border border-[#f3d9b1] rounded-xl p-3 space-y-2">
+                    <p className="text-xs font-bold text-[#8f2438]">
+                      매칭제한 중인 이용자 ({activeBlockedEntries.length}명) — 관리자 즉시 해제 가능
+                    </p>
+                    <div className="space-y-1.5">
+                      {activeBlockedEntries.map((entry) => (
+                        <div
+                          key={entry.uid}
+                          className="flex flex-wrap items-center justify-between gap-2 bg-[#fff0f3] border border-[#f5b7c2] rounded-lg px-3 py-2 text-xs"
+                        >
+                          <div className="min-w-0">
+                            <p className="font-bold text-[#1f1d1b]">
+                              {entry.nickname} ({entry.birthYear}년생 · {entry.gender === 'male' ? '남' : '여'})
+                            </p>
+                            <p className="text-[11px] text-[#8f2438]">
+                              {entry.blockedByName
+                                ? `${entry.blockedByName}님의 신고로 매칭제한(남은시간 ${formatRemainingHHMM(entry.blockedUntil - nowMs)})`
+                                : `이용 제한 중(남은시간 ${formatRemainingHHMM(entry.blockedUntil - nowMs)})`}
+                              {entry.blockReason ? ` · ${entry.blockReason}` : ''}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleAdminUnblockUser(entry.uid)}
+                            className="bg-[#1c6b3b] hover:bg-[#15522d] text-white px-3 py-1.5 rounded-lg text-[11px] font-bold flex items-center gap-1 min-h-[36px] shrink-0"
+                          >
+                            <ShieldCheck className="w-3.5 h-3.5" />
+                            <span>매칭제한 즉시 해제</span>
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
                 {isLocalAdminNoGoogle && (
                   <div className="flex flex-wrap items-center justify-between gap-3 text-[11px] text-[#8a5a00] bg-white/80 rounded-lg px-3 py-2 border border-[#f3d9b1]">
                     <span>
-                      Google 로그인을 생략한 관리자 모드입니다. 방 조회·생성·상태 변경 및 화면 미리보기가 가능하며, 실제 사용자 DB와 동기화하려면 Google 관리자 계정을 선택 연결할 수 있습니다.
+                      Google 로그인을 생략한 관리자 모드입니다. 방 조회·생성·상태 변경 및 테스트가 가능하며, 실제 사용자 DB 제재 해제를 사용하려면 Google 관리자 계정을 선택 연결할 수 있습니다.
                     </span>
                     <button
                       type="button"
@@ -1205,7 +1600,7 @@ export default function App() {
 
                 {firebaseUser && !hasFirestoreAdminAccess && (
                   <p className="text-[11px] text-[#8a5a00] bg-white/70 rounded-lg px-3 py-2 border border-[#f3d9b1]">
-                    현재 로그인된 Google 계정({firebaseUser.email})에는 관리자 데이터베이스 조회 권한이 없어 전체 방 대신 본인 연령대 방만 표시됩니다. 전체 방을 보려면 관리자 Google 계정으로 로그인해 주세요.
+                    현재 로그인된 Google 계정({firebaseUser.email})에는 관리자 데이터베이스 조회 권한이 없어 전체 방 대신 본인 연령대 방만 표시됩니다. 전체 방 및 실DB 제재 해제를 보려면 관리자 Google 계정으로 로그인해 주세요.
                   </p>
                 )}
               </div>
@@ -1217,8 +1612,8 @@ export default function App() {
                 <h2 className="text-lg font-bold text-[#1f1d1b]">
                   {adminCanViewAllRooms
                     ? '전체 로테이션 방 목록 (관리자)'
-                    : userProfile
-                    ? `${userProfile.birthYear}년생 참여 가능 로테이션 방`
+                    : effectiveUserProfile
+                    ? `${effectiveUserProfile.birthYear}년생 참여 가능 로테이션 방`
                     : '매 시간 정기 로테이션 방'}
                 </h2>
                 {adminCanViewAllRooms ? (
@@ -1227,7 +1622,7 @@ export default function App() {
                       ? '관리자 모드에서 정기 스케줄 및 테스트 방을 확인·관리하고 있습니다.'
                       : '관리자 권한으로 모든 연령대 방과 테스트 방을 실시간으로 확인하고 있습니다.'}
                   </p>
-                ) : userProfile ? (
+                ) : effectiveUserProfile ? (
                   <p className="text-xs text-[#6b665f] mt-0.5">
                     보안 및 매칭 정책상 본인 출생연도에 해당하는 방만 표시됩니다.
                   </p>
@@ -1330,9 +1725,9 @@ export default function App() {
                     minute: '2-digit',
                   });
 
-                  const quota = userProfile
+                  const quota = effectiveUserProfile
                     ? computeGenderQuota(
-                        userProfile.gender,
+                        effectiveUserProfile.gender,
                         room.maleCount,
                         room.femaleCount
                       )
@@ -1458,13 +1853,13 @@ export default function App() {
                             : isLocalAdminNoGoogle
                             ? '관리자 화면 미리보기 입장'
                             : isBlocked
-                            ? '1일 이용 정지 중'
+                            ? '매칭 제한 중'
                             : isEnded
                             ? '참여 내역 / 매칭 결과 확인'
-                            : !userProfile
+                            : !effectiveUserProfile
                             ? '프로필 등록 후 입장 테스트하기'
                             : !quota.canJoin
-                            ? `${userProfile.gender === 'male' ? '남성' : '여성'} 성비 균형 대기 (상대 성별 입장 시 개방)`
+                            ? `${effectiveUserProfile.gender === 'male' ? '남성' : '여성'} 성비 균형 대기 (상대 성별 입장 시 개방)`
                             : '입장하기'}
                         </button>
 
@@ -1537,9 +1932,12 @@ export default function App() {
       <ProfileModal
         isOpen={showProfileModal}
         isFirstSetup={isFirstProfileSetup}
-        initialProfile={userProfile}
+        isAdmin={isAdmin}
+        initialProfile={effectiveUserProfile || (isAdmin && !firebaseUser ? adminPreviewProfile : null)}
+        googleDisplayName={firebaseUser?.displayName || null}
+        googleEmail={firebaseUser?.email || null}
         googlePhotoUrl={firebaseUser?.photoURL || null}
-        userUid={firebaseUser?.uid || ''}
+        userUid={firebaseUser?.uid || adminPreviewProfile.uid}
         onSave={handleSaveProfile}
         onClose={() => setShowProfileModal(false)}
         onNotify={showToast}
@@ -1549,6 +1947,8 @@ export default function App() {
       <UserDetailModal
         targetUid={inspectingUid}
         localProfiles={allBotProfiles}
+        isAdmin={isAdmin}
+        onUnblockUser={handleAdminUnblockUser}
         onClose={() => setInspectingUid(null)}
       />
 

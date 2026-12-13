@@ -1,20 +1,30 @@
 import React, { useEffect, useState } from 'react';
 import { doc, getDoc } from 'firebase/firestore';
-import { X, MapPin, Briefcase, Ruler, Wallet, Baby, Users, Heart } from 'lucide-react';
+import { X, MapPin, Briefcase, Ruler, Wallet, Baby, Users, Heart, ShieldCheck } from 'lucide-react';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import type { UserProfile } from '../types';
 import { getUserAvatarUrl, resolveUserPhotoUrl } from '../utils/avatars';
+import { formatRemainingHHMM } from '../utils/rotation';
 
 interface UserDetailModalProps {
   targetUid: string | null;
   localProfiles?: Record<string, UserProfile>;
+  isAdmin?: boolean;
+  onUnblockUser?: (uid: string) => Promise<void>;
   onClose: () => void;
 }
 
-export function UserDetailModal({ targetUid, localProfiles, onClose }: UserDetailModalProps) {
+export function UserDetailModal({
+  targetUid,
+  localProfiles,
+  isAdmin = false,
+  onUnblockUser,
+  onClose,
+}: UserDetailModalProps) {
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [loading, setLoading] = useState(false);
   const [useFallbackAvatar, setUseFallbackAvatar] = useState(false);
+  const [unblocking, setUnblocking] = useState(false);
 
   useEffect(() => {
     if (!targetUid) {
@@ -66,6 +76,31 @@ export function UserDetailModal({ targetUid, localProfiles, onClose }: UserDetai
       ? getUserAvatarUrl(profile.gender, profile.avatarIndex)
       : resolveUserPhotoUrl(profile)
     : '';
+
+  const isTargetBlocked = Boolean(profile && profile.blockedUntil > Date.now());
+  const remainingStr =
+    isTargetBlocked && profile ? formatRemainingHHMM(profile.blockedUntil - Date.now()) : '';
+
+  const handleUnblock = async () => {
+    if (!profile || !onUnblockUser || unblocking) return;
+    setUnblocking(true);
+    try {
+      await onUnblockUser(profile.uid);
+      setProfile((prev) =>
+        prev
+          ? {
+              ...prev,
+              blockedUntil: 0,
+              blockReason: '',
+              blockedByName: '',
+              blockedByUid: '',
+            }
+          : null
+      );
+    } finally {
+      setUnblocking(false);
+    }
+  };
 
   return (
     <div
@@ -135,6 +170,32 @@ export function UserDetailModal({ targetUid, localProfiles, onClose }: UserDetai
                 </div>
               </div>
             </div>
+
+            {isAdmin && isTargetBlocked && (
+              <div className="bg-[#fff0f3] border border-[#f5b7c2] rounded-xl p-3.5 flex items-center justify-between gap-3">
+                <div className="text-xs text-[#8f2438] space-y-0.5 min-w-0">
+                  <p className="font-bold">
+                    {profile.blockedByName
+                      ? `${profile.blockedByName}님의 신고로 매칭제한(남은시간 ${remainingStr})`
+                      : `이용 정지 중 (남은시간 ${remainingStr})`}
+                  </p>
+                  {profile.blockReason && (
+                    <p className="text-[11px] truncate">{profile.blockReason}</p>
+                  )}
+                </div>
+                {onUnblockUser && (
+                  <button
+                    type="button"
+                    disabled={unblocking}
+                    onClick={handleUnblock}
+                    className="bg-[#1c6b3b] hover:bg-[#15522d] text-white px-3 py-2 rounded-lg text-[11px] font-bold flex items-center gap-1 shrink-0 min-h-[40px] disabled:opacity-50"
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                    <span>{unblocking ? '해제 중...' : '제한 즉시 해제'}</span>
+                  </button>
+                )}
+              </div>
+            )}
 
             <div className="bg-[#f8f6f3] rounded-xl p-3.5 border border-[#e6e0d6]">
               <p className="text-[11px] font-semibold text-[#6b665f] mb-1">인삿말</p>

@@ -6,7 +6,7 @@
       "type": "object",
       "properties": {
         "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "nickname": { "type": "string", "minLength": 2, "maxLength": 12 },
+        "nickname": { "type": "string", "minLength": 2, "maxLength": 24 },
         "birthYear": { "type": "integer" },
         "gender": { "type": "string", "enum": ["male", "female"] },
         "bio": { "type": "string", "maxLength": 100 },
@@ -23,6 +23,9 @@
         "dailyJoinCount": { "type": "integer" },
         "blockedUntil": { "type": "integer" },
         "blockReason": { "type": "string", "maxLength": 120 },
+        "blockedByName": { "type": "string", "maxLength": 24 },
+        "blockedByUid": { "type": "string", "maxLength": 128 },
+        "lastReportId": { "type": "string", "maxLength": 260 },
         "pendingRoundRoomId": { "type": "string", "maxLength": 128 },
         "pendingRoundNumber": { "type": "integer" },
         "pendingRoundEndTime": { "type": "integer" },
@@ -81,7 +84,7 @@
       "type": "object",
       "properties": {
         "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "nickname": { "type": "string", "minLength": 2, "maxLength": 12 },
+        "nickname": { "type": "string", "minLength": 2, "maxLength": 24 },
         "birthYear": { "type": "integer" },
         "gender": { "type": "string", "enum": ["male", "female"] },
         "avatarIndex": { "type": "integer" },
@@ -112,7 +115,7 @@
       "type": "object",
       "properties": {
         "senderId": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "senderName": { "type": "string", "minLength": 1, "maxLength": 12 },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 30 },
         "text": { "type": "string", "minLength": 1, "maxLength": 500 },
         "createdAt": { "type": "string", "format": "date-time" }
       },
@@ -141,6 +144,24 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "partnerId", "roomId", "createdAt"]
+    },
+    "UserReport": {
+      "title": "UserReport",
+      "description": "Bad-behavior report triggering a 12-hour matching block and admin review/unblock.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 260 },
+        "roomId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "reporterUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "reporterName": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "targetUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "targetName": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "reason": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "blockedUntil": { "type": "integer" },
+        "status": { "type": "string", "enum": ["active", "resolved"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "roomId", "reporterUid", "reporterName", "targetUid", "targetName", "reason", "blockedUntil", "status", "createdAt"]
     }
   },
   "firestore": {
@@ -175,6 +196,10 @@
     "/rooms/{roomId}/crushes/{userId}": {
       "schema": { "$ref": "#/entities/CrushSelection" },
       "description": "Post-room crush choices (up to 2 targets) per participant."
+    },
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/UserReport" },
+      "description": "User reports applying a 12-hour matching restriction; readable/resolvable by admins."
     }
   }
 }

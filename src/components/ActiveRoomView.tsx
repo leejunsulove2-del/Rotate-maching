@@ -55,6 +55,8 @@ import {
   getRoomRotationEndTime,
 } from '../utils/rotation';
 
+import { Flag } from 'lucide-react';
+
 interface ActiveRoomViewProps {
   room: Room;
   user: UserProfile;
@@ -64,11 +66,18 @@ interface ActiveRoomViewProps {
     participants: RoomParticipant[];
     profiles: Record<string, UserProfile>;
   };
+  reportedUids?: string[];
   onSyncTestRoomBots?: (
     roomId: string,
     participants: RoomParticipant[],
     profiles: Record<string, UserProfile>
   ) => void;
+  onReportUser?: (target: {
+    uid: string;
+    nickname: string;
+    roomId: string;
+    reason: string;
+  }) => Promise<void>;
   onDeleteRoom?: (roomId: string) => Promise<void>;
   onExit: () => void;
   onSelectUser: (uid: string) => void;
@@ -100,7 +109,9 @@ export function ActiveRoomView({
   isAdmin = false,
   isLocalAdminPreview = false,
   testBotState,
+  reportedUids = [],
   onSyncTestRoomBots,
+  onReportUser,
   onDeleteRoom,
   onExit,
   onSelectUser,
@@ -114,6 +125,9 @@ export function ActiveRoomView({
   const [firestoreParticipants, setFirestoreParticipants] = useState<RoomParticipant[]>([]);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [reportingTarget, setReportingTarget] = useState<{ uid: string; nickname: string } | null>(null);
+  const [reportReason, setReportReason] = useState('비매너 언행 / 불쾌한 대화');
+  const [submittingReport, setSubmittingReport] = useState(false);
 
   // Test-room simulation states
   const [botParticipants, setBotParticipants] = useState<RoomParticipant[]>(() => {
@@ -157,6 +171,9 @@ export function ActiveRoomView({
     messaged: boolean;
   } | null>(null);
   const penaltyTriggeredRef = useRef(false);
+  const initializedPairKeyRef = useRef<string>('');
+  const roundMarkedMessagedRef = useRef<string>('');
+  const processedMatchesRef = useRef<Set<string>>(new Set());
   const chatScrollRef = useRef<HTMLDivElement>(null);
   const replyTimersRef = useRef<number[]>([]);
 
@@ -325,6 +342,9 @@ export function ActiveRoomView({
       : 0;
 
   const showThirtySecWarning = effectiveStatus === 'live' && roundSecondsLeft <= 30;
+  const showTenSecWarning = effectiveStatus === 'live' && roundSecondsLeft <= 10;
+  const hasNextRound =
+    effectiveStatus === 'live' && currentRound >= 1 && currentRound < totalRoundsInSession;
 
   const roundSchedule = useMemo(() => {
     if (effectiveStatus !== 'live' || currentRound < 1) {
@@ -342,6 +362,12 @@ export function ActiveRoomView({
     }
     return computeRoundPairing(participants, currentRound, user.uid);
   }, [effectiveStatus, currentRound, participants, user.uid, isTestRoom, myTestRole]);
+
+  const nextRoundPairing = useMemo(() => {
+    if (!hasNextRound) return null;
+    if (isTestRoom && myTestRole === 'observer') return null;
+    return computeRoundPairing(participants, currentRound + 1, user.uid);
+  }, [hasNextRound, participants, currentRound, user.uid, isTestRoom, myTestRole]);
 
   // Check inactivity penalty when round advances or room ends (REAL rooms only)
   useEffect(() => {
@@ -434,6 +460,12 @@ export function ActiveRoomView({
     const pairRef = doc(db, 'rooms', room.id, 'rounds', String(currentRound), 'pairs', pairId);
     const pairPath = `rooms/${room.id}/rounds/${currentRound}/pairs/${pairId}`;
 
+    const pairKey = `${room.id}_${currentRound}_${pairId}`;
+    if (initializedPairKeyRef.current === pairKey) {
+      setPairReady(true);
+      return;
+    }
+
     let cancelled = false;
 
     const initPair = async () => {
@@ -464,6 +496,7 @@ export function ActiveRoomView({
           });
         }
 
+        initializedPairKeyRef.current = pairKey;
         if (!cancelled) {
           setPairReady(true);
         }
@@ -486,7 +519,6 @@ export function ActiveRoomView({
     currentPairing.pairId,
     currentPairing.maleId,
     currentPairing.femaleId,
-    currentRoundEndTime,
     room.id,
     user.uid,
   ]);
@@ -592,7 +624,7 @@ export function ActiveRoomView({
     if (chatScrollRef.current) {
       chatScrollRef.current.scrollTop = chatScrollRef.current.scrollHeight;
     }
-  }, [messages.length, activeSimMessages.length, showThirtySecWarning]);
+  }, [messages.length, activeSimMessages.length, showThirtySecWarning, showTenSecWarning]);
 
   // Bot simulation controls
   const updateTestBots = (
@@ -657,6 +689,34 @@ export function ActiveRoomView({
     );
     setTestTimeOffsetMs(targetTime - nowMs);
     onNotify('현재 라운드 종료 30초 전 안내 시점으로 이동했습니다.');
+  };
+
+  const handleJumpToLastTenSec = () => {
+    if (effectiveStatus !== 'live' || currentRound < 1) return;
+    const targetTime = Math.max(
+      liveRoom.startTime + (currentRound - 1) * roundMs + 1000,
+      currentRoundEndTime - 10 * 1000
+    );
+    setTestTimeOffsetMs(targetTime - nowMs);
+    onNotify('라운드 종료 10초 전 다음 매칭 안내 시점으로 이동했습니다.');
+  };
+
+  const handleConfirmReportSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!reportingTarget || !onReportUser || submittingReport) return;
+    setSubmittingReport(true);
+    try {
+      await onReportUser({
+        uid: reportingTarget.uid,
+        nickname: reportingTarget.nickname,
+        roomId: room.id,
+        reason: reportReason.trim() || '불량이용자 신고',
+      });
+      setReportingTarget(null);
+      setReportReason('비매너 언행 / 불쾌한 대화');
+    } finally {
+      setSubmittingReport(false);
+    }
   };
 
   const handleJumpNextRound = () => {
@@ -755,15 +815,27 @@ export function ActiveRoomView({
         }
       );
 
-      const pairField = user.gender === 'male' ? { maleMessaged: true } : { femaleMessaged: true };
-      await updateDoc(pairRef, pairField);
-      await updateDoc(doc(db, 'users', user.uid), {
-        pendingRoundRoomId: room.id,
-        pendingRoundNumber: currentRound,
-        pendingRoundEndTime: currentRoundEndTime,
-        pendingRoundMessaged: true,
-        updatedAt: serverTimestamp(),
-      });
+      const roundMsgKey = `${room.id}_${currentRound}_${pairId}`;
+      const alreadyMarkedThisRound =
+        roundMarkedMessagedRef.current === roundMsgKey ||
+        (turnTrackerRef.current?.round === currentRound &&
+          turnTrackerRef.current.messaged &&
+          user.pendingRoundRoomId === room.id &&
+          user.pendingRoundNumber === currentRound &&
+          user.pendingRoundMessaged === true);
+
+      if (!alreadyMarkedThisRound) {
+        const pairField = user.gender === 'male' ? { maleMessaged: true } : { femaleMessaged: true };
+        await updateDoc(pairRef, pairField);
+        await updateDoc(doc(db, 'users', user.uid), {
+          pendingRoundRoomId: room.id,
+          pendingRoundNumber: currentRound,
+          pendingRoundEndTime: currentRoundEndTime,
+          pendingRoundMessaged: true,
+          updatedAt: serverTimestamp(),
+        });
+        roundMarkedMessagedRef.current = roundMsgKey;
+      }
 
       if (turnTrackerRef.current && turnTrackerRef.current.round === currentRound) {
         turnTrackerRef.current.messaged = true;
@@ -839,6 +911,9 @@ export function ActiveRoomView({
 
     mutualMatchUids.forEach(async (partnerId) => {
       const recordId = `${room.id}_${partnerId}`;
+      if (processedMatchesRef.current.has(recordId)) return;
+      processedMatchesRef.current.add(recordId);
+
       const recordRef = doc(db, 'users', user.uid, 'matched_records', recordId);
       const userRef = doc(db, 'users', user.uid);
       try {
@@ -861,6 +936,7 @@ export function ActiveRoomView({
           });
         }
       } catch (err) {
+        processedMatchesRef.current.delete(recordId);
         handleFirestoreError(err, OperationType.WRITE, `users/${user.uid}/matched_records/${recordId}`);
       }
     });
@@ -1122,7 +1198,15 @@ export function ActiveRoomView({
                     className="bg-[#fff0f3] border border-[#f5b7c2] text-[#e14b64] px-3 py-2 rounded-lg text-[11px] font-bold flex items-center gap-1 min-h-[40px]"
                   >
                     <Timer className="w-3.5 h-3.5" />
-                    <span>30초 남음 테스트</span>
+                    <span>30초 남음</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleJumpToLastTenSec}
+                    className="bg-[#fff8eb] border border-[#f3d9b1] text-[#8a5a00] px-3 py-2 rounded-lg text-[11px] font-bold flex items-center gap-1 min-h-[40px]"
+                  >
+                    <Timer className="w-3.5 h-3.5" />
+                    <span>10초 남음</span>
                   </button>
                   <button
                     type="button"
@@ -1254,43 +1338,107 @@ export function ActiveRoomView({
               <span className="text-[#6b665f] tabular-nums">
                 로테이션 종료까지 <strong className="text-[#1f1d1b]">{formatMMSS(roomSecondsLeft)}</strong>
               </span>
+              <div className="text-[11px] text-[#6b665f] w-full">
+                정각(시작 시각) 기준 <strong>{liveRoom.roundMinutes}분</strong> 고정 라운드 · 입장 시각과 무관하게 동시 진행 및 종료됩니다.
+              </div>
             </div>
 
             {!currentPairing.isResting && currentPairing.partner && (
-              <button
-                type="button"
-                onClick={() => onSelectUser(currentPairing.partner!.uid)}
-                className="flex items-center gap-2.5 bg-white px-3.5 py-2 rounded-xl border border-[#e6e0d6] hover:border-[#e14b64] transition text-left min-h-[44px] w-full sm:w-auto"
-              >
-                <img
-                  src={resolveUserPhotoUrl(currentPairing.partner)}
-                  alt={`${currentPairing.partner.nickname} 프로필`}
-                  referrerPolicy="no-referrer"
-                  onError={(e) => {
-                    if (currentPairing.partner) {
-                      e.currentTarget.src = getUserAvatarUrl(
-                        currentPairing.partner.gender,
-                        currentPairing.partner.avatarIndex
-                      );
+              <div className="flex items-center gap-2 w-full sm:w-auto">
+                <button
+                  type="button"
+                  onClick={() => onSelectUser(currentPairing.partner!.uid)}
+                  className="flex items-center gap-2.5 bg-white px-3.5 py-2 rounded-xl border border-[#e6e0d6] hover:border-[#e14b64] transition text-left min-h-[44px] flex-1 sm:flex-initial"
+                >
+                  <img
+                    src={resolveUserPhotoUrl(currentPairing.partner)}
+                    alt={`${currentPairing.partner.nickname} 프로필`}
+                    referrerPolicy="no-referrer"
+                    onError={(e) => {
+                      if (currentPairing.partner) {
+                        e.currentTarget.src = getUserAvatarUrl(
+                          currentPairing.partner.gender,
+                          currentPairing.partner.avatarIndex
+                        );
+                      }
+                    }}
+                    className="w-8 h-8 rounded-full object-cover object-top border border-[#e6e0d6] shrink-0"
+                  />
+                  <div className="min-w-0">
+                    <p className="font-bold text-xs text-[#1f1d1b] truncate">
+                      {currentPairing.partner.nickname} ({currentPairing.partner.birthYear}년생)
+                    </p>
+                    <p className="text-[11px] text-[#e14b64] font-semibold">프로필 상세 보기</p>
+                  </div>
+                </button>
+
+                {onReportUser && (
+                  <button
+                    type="button"
+                    disabled={reportedUids.includes(currentPairing.partner.uid)}
+                    onClick={() =>
+                      setReportingTarget({
+                        uid: currentPairing.partner!.uid,
+                        nickname: currentPairing.partner!.nickname,
+                      })
                     }
-                  }}
-                  className="w-8 h-8 rounded-full object-cover object-top border border-[#e6e0d6] shrink-0"
-                />
-                <div className="min-w-0">
-                  <p className="font-bold text-xs text-[#1f1d1b] truncate">
-                    {currentPairing.partner.nickname} ({currentPairing.partner.birthYear}년생)
-                  </p>
-                  <p className="text-[11px] text-[#e14b64] font-semibold">프로필 상세 보기</p>
-                </div>
-              </button>
+                    className="bg-white border border-red-200 text-red-600 hover:bg-red-50 disabled:opacity-50 px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1 min-h-[44px] shrink-0 transition"
+                    title="불량이용자 신고 (12시간 매칭 제한)"
+                  >
+                    <Flag className="w-3.5 h-3.5" />
+                    <span>{reportedUids.includes(currentPairing.partner.uid) ? '신고됨' : '신고'}</span>
+                  </button>
+                )}
+              </div>
             )}
           </div>
+
+          {/* Inline Bad-User Report Confirmation Box */}
+          {reportingTarget && (
+            <form
+              onSubmit={handleConfirmReportSubmit}
+              className="bg-red-50 border border-red-200 rounded-xl p-3.5 sm:p-4 space-y-2.5 text-xs"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <p className="font-bold text-red-700">
+                  {reportingTarget.nickname}님을 불량이용자로 신고합니다 (상대방 12시간 매칭제한 적용)
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setReportingTarget(null)}
+                  className="text-red-500 hover:text-red-700 p-1 min-h-[32px] min-w-[32px]"
+                  aria-label="신고 닫기"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <select
+                  value={reportReason}
+                  onChange={(e) => setReportReason(e.target.value)}
+                  className="flex-1 bg-white border border-red-200 rounded-xl px-3 py-2 text-base sm:text-xs text-[#1f1d1b]"
+                >
+                  <option value="비매너 언행 / 불쾌한 대화">비매너 언행 / 불쾌한 대화</option>
+                  <option value="욕설 및 모욕적 발언">욕설 및 모욕적 발언</option>
+                  <option value="부적절한 홍보 및 도배">부적절한 홍보 및 도배</option>
+                  <option value="불건전한 만남 유도">불건전한 만남 유도</option>
+                </select>
+                <button
+                  type="submit"
+                  disabled={submittingReport}
+                  className="bg-red-600 hover:bg-red-700 text-white px-4 py-2 rounded-xl font-bold min-h-[44px] disabled:opacity-50"
+                >
+                  {submittingReport ? '신고 처리 중...' : '신고 확정 (12시간 제한)'}
+                </button>
+              </div>
+            </form>
+          )}
 
           {/* User's own 1:1 chat box (hidden when pure observer in test room) */}
           {!(isTestRoom && myTestRole === 'observer') && (
             <>
               {currentPairing.isResting || !currentPairing.partner ? (
-                <div className="bg-[#faf9f7] border border-[#e6e0d6] rounded-2xl p-8 text-center space-y-2.5">
+                <div className="bg-[#faf9f7] border border-[#e6e0d6] rounded-2xl p-6 sm:p-8 text-center space-y-3">
                   <div className="w-11 h-11 rounded-full bg-[#fff8eb] text-[#8a5a00] flex items-center justify-center mx-auto">
                     <Clock className="w-5 h-5" />
                   </div>
@@ -1303,6 +1451,18 @@ export function ActiveRoomView({
                   <p className="text-sm font-bold text-[#1f1d1b] tabular-nums pt-1">
                     다음 라운드까지 {formatMMSS(roundSecondsLeft)}
                   </p>
+
+                  {showTenSecWarning && (
+                    <div className="bg-[#fff0f3] border border-[#f5b7c2] rounded-xl px-4 py-3 max-w-md mx-auto">
+                      <p className="text-xs font-bold text-[#8f2438] leading-relaxed">
+                        {hasNextRound && nextRoundPairing && !nextRoundPairing.isResting && nextRoundPairing.partner
+                          ? `곧 매칭이 종료되고 10초 후 ${nextRoundPairing.partner.nickname}님과 매칭이 시작됩니다.`
+                          : hasNextRound
+                          ? `곧 라운드가 종료되고 다음 라운드도 인원 밸런스로 인해 ${liveRoom.roundMinutes}분간 휴식 라운드입니다.`
+                          : '곧 모든 로테이션이 종료되어 호감 선택 화면으로 이동합니다.'}
+                      </p>
+                    </div>
+                  )}
                 </div>
               ) : (
                 <div className="border border-[#e6e0d6] rounded-2xl overflow-hidden bg-[#faf9f7]">
@@ -1351,9 +1511,22 @@ export function ActiveRoomView({
 
                     {/* 30-second remaining notice inside chat */}
                     {showThirtySecWarning && (
-                      <div className="bg-[#fff8eb] border border-[#f3d9b1] rounded-xl px-3.5 py-2.5 text-center my-1">
+                      <div className="bg-[#fff8eb] border border-[#f3d9b1] rounded-xl px-3.5 py-2.5 text-center my-0.5">
                         <p className="text-xs font-bold text-[#8a5a00] leading-relaxed">
                           시간이 얼마 남지 않았습니다. 서로 마음에 들면 연락처를 교환하세요
+                        </p>
+                      </div>
+                    )}
+
+                    {/* 10-second remaining next-match / rest notice inside chat */}
+                    {showTenSecWarning && (
+                      <div className="bg-[#fff0f3] border border-[#f5b7c2] rounded-xl px-3.5 py-2.5 text-center my-0.5">
+                        <p className="text-xs font-bold text-[#8f2438] leading-relaxed">
+                          {hasNextRound && nextRoundPairing && !nextRoundPairing.isResting && nextRoundPairing.partner
+                            ? `곧 매칭이 종료되고 10초 후 ${nextRoundPairing.partner.nickname}님과 매칭이 시작됩니다.`
+                            : hasNextRound
+                            ? `곧 매칭이 종료되고 다음 라운드는 인원 밸런스로 인해 ${liveRoom.roundMinutes}분간 휴식 라운드입니다.`
+                            : '곧 마지막 매칭이 종료되어 로테이션이 마감됩니다.'}
                         </p>
                       </div>
                     )}
@@ -1587,6 +1760,24 @@ export function ActiveRoomView({
                         </div>
                       </button>
 
+                      {onReportUser && (
+                        <button
+                          type="button"
+                          disabled={reportedUids.includes(partner.uid)}
+                          onClick={() =>
+                            setReportingTarget({
+                              uid: partner.uid,
+                              nickname: partner.nickname,
+                            })
+                          }
+                          className="min-h-[44px] min-w-[44px] rounded-full flex items-center justify-center bg-[#faf9f7] border border-[#e6e0d6] text-[#9e9991] hover:text-red-600 hover:border-red-200 disabled:opacity-40 transition shrink-0"
+                          aria-label={`${partner.nickname} 불량이용자 신고`}
+                          title="불량이용자 신고 (12시간 매칭제한)"
+                        >
+                          <Flag className="w-4 h-4" />
+                        </button>
+                      )}
+
                       <button
                         type="button"
                         onClick={() => handleToggleCrush(partner.uid)}
@@ -1603,6 +1794,45 @@ export function ActiveRoomView({
                   );
                 })}
               </div>
+
+              {reportingTarget && (
+                <form
+                  onSubmit={handleConfirmReportSubmit}
+                  className="bg-red-50 border border-red-200 rounded-xl p-3.5 space-y-2.5 text-xs"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="font-bold text-red-700">
+                      {reportingTarget.nickname}님을 불량이용자로 신고합니다 (12시간 매칭제한)
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setReportingTarget(null)}
+                      className="text-red-500 hover:text-red-700 p-1 min-h-[32px] min-w-[32px]"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <select
+                      value={reportReason}
+                      onChange={(e) => setReportReason(e.target.value)}
+                      className="flex-1 bg-white border border-red-200 rounded-xl px-3 py-2 text-base sm:text-xs text-[#1f1d1b]"
+                    >
+                      <option value="비매너 언행 / 불쾌한 대화">비매너 언행 / 불쾌한 대화</option>
+                      <option value="욕설 및 모욕적 발언">욕설 및 모욕적 발언</option>
+                      <option value="부적절한 홍보 및 도배">부적절한 홍보 및 도배</option>
+                      <option value="불건전한 만남 유도">불건전한 만남 유도</option>
+                    </select>
+                    <button
+                      type="submit"
+                      disabled={submittingReport}
+                      className="bg-red-600 hover:bg-red-700 text-white px-4 py-2 rounded-xl font-bold min-h-[44px] disabled:opacity-50"
+                    >
+                      {submittingReport ? '신고 처리 중...' : '신고 확정'}
+                    </button>
+                  </div>
+                </form>
+              )}
 
               <div className="text-center">
                 <button

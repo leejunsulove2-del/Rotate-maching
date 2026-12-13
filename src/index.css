@@ -1,13 +1,19 @@
 @import "tailwindcss";
 
 @layer base {
-  html,
-  body {
-    overflow-x: hidden;
-    overscroll-behavior-y: contain;
+  html {
+    height: auto;
+    min-height: 100%;
+    overflow-x: clip;
+    overflow-y: auto;
   }
 
   body {
+    height: auto;
+    min-height: 100%;
+    overflow-x: clip;
+    overflow-y: visible;
+    -webkit-overflow-scrolling: touch;
     font-family: "Plus Jakarta Sans", "Noto Sans KR", -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", sans-serif;
     background-color: #f8f6f3;
     color: #1f1d1b;
