@@ -1,0 +1,180 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Public dating profile, participation stats, daily limits, and penalty status (no PII).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "nickname": { "type": "string", "minLength": 2, "maxLength": 12 },
+        "birthYear": { "type": "integer" },
+        "gender": { "type": "string", "enum": ["male", "female"] },
+        "bio": { "type": "string", "maxLength": 100 },
+        "height": { "type": "integer" },
+        "job": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "region": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "salary": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "childrenPreference": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "avatarIndex": { "type": "integer" },
+        "photoUrl": { "type": "string", "maxLength": 500 },
+        "participatedCount": { "type": "integer" },
+        "matchedCount": { "type": "integer" },
+        "dailyJoinDate": { "type": "string", "maxLength": 10 },
+        "dailyJoinCount": { "type": "integer" },
+        "blockedUntil": { "type": "integer" },
+        "blockReason": { "type": "string", "maxLength": 120 },
+        "pendingRoundRoomId": { "type": "string", "maxLength": 128 },
+        "pendingRoundNumber": { "type": "integer" },
+        "pendingRoundEndTime": { "type": "integer" },
+        "pendingRoundMessaged": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid", "nickname", "birthYear", "gender", "bio", "height", "job",
+        "region", "salary", "childrenPreference", "avatarIndex",
+        "participatedCount", "matchedCount", "dailyJoinDate", "dailyJoinCount",
+        "blockedUntil", "blockReason", "createdAt", "updatedAt"
+      ]
+    },
+    "UserPrivate": {
+      "title": "UserPrivate",
+      "description": "Private PII document for a user account (owner/admin access only).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 120 },
+        "emailVerified": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "emailVerified", "updatedAt"]
+    },
+    "Room": {
+      "title": "Room",
+      "description": "Hourly or admin-created 1:1 rotation speed dating room.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "startTime": { "type": "integer" },
+        "endTime": { "type": "integer" },
+        "minBirthYear": { "type": "integer" },
+        "maxBirthYear": { "type": "integer" },
+        "allowedBirthYears": { "type": "array" },
+        "roundMinutes": { "type": "integer" },
+        "status": { "type": "string", "enum": ["wait", "live", "end"] },
+        "maleCount": { "type": "integer" },
+        "femaleCount": { "type": "integer" },
+        "isAutoScheduled": { "type": "boolean" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "title", "startTime", "endTime", "minBirthYear", "maxBirthYear",
+        "allowedBirthYears", "roundMinutes", "status", "maleCount", "femaleCount",
+        "isAutoScheduled", "createdBy", "createdAt"
+      ]
+    },
+    "RoomParticipant": {
+      "title": "RoomParticipant",
+      "description": "Active participant entry inside a rotation room.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "nickname": { "type": "string", "minLength": 2, "maxLength": 12 },
+        "birthYear": { "type": "integer" },
+        "gender": { "type": "string", "enum": ["male", "female"] },
+        "avatarIndex": { "type": "integer" },
+        "photoUrl": { "type": "string", "maxLength": 500 },
+        "joinedAt": { "type": "integer" }
+      },
+      "required": ["uid", "nickname", "birthYear", "gender", "avatarIndex", "joinedAt"]
+    },
+    "RoundPair": {
+      "title": "RoundPair",
+      "description": "1:1 pairing between a male and female participant in a specific round.",
+      "type": "object",
+      "properties": {
+        "pairId": { "type": "string", "minLength": 1, "maxLength": 260 },
+        "roomId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "roundNumber": { "type": "integer" },
+        "maleId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "femaleId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "maleMessaged": { "type": "boolean" },
+        "femaleMessaged": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["pairId", "roomId", "roundNumber", "maleId", "femaleId", "maleMessaged", "femaleMessaged", "createdAt"]
+    },
+    "PairMessage": {
+      "title": "PairMessage",
+      "description": "Real-time chat message inside an assigned 1:1 round pair.",
+      "type": "object",
+      "properties": {
+        "senderId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 12 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["senderId", "senderName", "text", "createdAt"]
+    },
+    "CrushSelection": {
+      "title": "CrushSelection",
+      "description": "Post-session crush selection (up to 2 targets per user per room).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "roomId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "targetIds": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "roomId", "targetIds", "updatedAt"]
+    },
+    "MatchedRecord": {
+      "title": "MatchedRecord",
+      "description": "Sentinel record preventing duplicate matchedCount increments for the same room & partner.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "partnerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "roomId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "partnerId", "roomId", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Public dating profile and stats for each verified user."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivate" },
+      "description": "Private user account metadata (email) restricted to owner/admin."
+    },
+    "/users/{userId}/matched_records/{recordId}": {
+      "schema": { "$ref": "#/entities/MatchedRecord" },
+      "description": "Tracks confirmed mutual matches per user to guarantee unique matchedCount increments."
+    },
+    "/rooms/{roomId}": {
+      "schema": { "$ref": "#/entities/Room" },
+      "description": "Hourly auto-scheduled and admin-managed rotation speed dating rooms."
+    },
+    "/rooms/{roomId}/participants/{participantId}": {
+      "schema": { "$ref": "#/entities/RoomParticipant" },
+      "description": "Participants currently enrolled in a rotation room."
+    },
+    "/rooms/{roomId}/rounds/{roundNumber}/pairs/{pairId}": {
+      "schema": { "$ref": "#/entities/RoundPair" },
+      "description": "1:1 round pairings between male and female participants."
+    },
+    "/rooms/{roomId}/rounds/{roundNumber}/pairs/{pairId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/PairMessage" },
+      "description": "1:1 chat messages between the two matched participants in a round."
+    },
+    "/rooms/{roomId}/crushes/{userId}": {
+      "schema": { "$ref": "#/entities/CrushSelection" },
+      "description": "Post-room crush choices (up to 2 targets) per participant."
+    }
+  }
+}

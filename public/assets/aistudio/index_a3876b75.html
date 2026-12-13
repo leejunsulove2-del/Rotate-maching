@@ -1,0 +1,540 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>로테이션 1:1 소개팅 - 메인</title>
+<style>
+:root {
+--bg: #f8f6f3;
+--surface: #ffffff;
+--text: #1f1d1b;
+--muted: #6b665f;
+--line: #e6e0d6;
+--accent: #e14b64;
+--accent-soft: #fff0f3;
+--ok-bg: #eef8f1;
+--ok-text: #1c6b3b;
+--wait-bg: #fff8eb;
+--wait-text: #8a5a00;
+--end-bg: #f1f0ee;
+--end-text: #66625c;
+}
+
+* { box-sizing: border-box; }
+
+body {
+margin: 0;
+font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
+background: var(--bg);
+color: var(--text);
+line-height: 1.5;
+}
+
+/* 상단 헤더 */
+header {
+background: var(--surface);
+border-bottom: 1px solid var(--line);
+position: sticky;
+top: 0;
+z-index: 10;
+}
+
+.header-inner {
+max-width: 920px;
+margin: 0 auto;
+padding: 14px 20px;
+display: flex;
+align-items: center;
+justify-content: space-between;
+gap: 12px;
+}
+
+.brand {
+display: flex;
+align-items: center;
+gap: 8px;
+font-weight: 800;
+font-size: 18px;
+letter-spacing: -0.02em;
+}
+
+.brand-dot {
+width: 10px;
+height: 10px;
+border-radius: 50%;
+background: var(--accent);
+}
+
+.header-actions {
+display: flex;
+align-items: center;
+gap: 8px;
+}
+
+button {
+font-family: inherit;
+cursor: pointer;
+border-radius: 10px;
+font-weight: 600;
+transition: 0.15s ease;
+}
+
+.btn-admin {
+background: transparent;
+border: 1px solid var(--line);
+color: var(--muted);
+padding: 8px 12px;
+font-size: 13px;
+}
+
+.btn-admin:hover {
+border-color: #c9c1b4;
+color: var(--text);
+}
+
+.btn-google {
+background: var(--surface);
+border: 1px solid #d5cfc4;
+color: var(--text);
+padding: 8px 14px;
+font-size: 13px;
+display: inline-flex;
+align-items: center;
+gap: 8px;
+}
+
+.btn-google:hover {
+background: #faf9f7;
+}
+
+.container {
+max-width: 920px;
+margin: 0 auto;
+padding: 24px 20px 56px;
+}
+
+/* 첫 화면 히어로 배너 */
+.hero {
+background: var(--surface);
+border: 1px solid var(--line);
+border-radius: 18px;
+padding: 28px 24px;
+margin-bottom: 24px;
+display: flex;
+flex-wrap: wrap;
+align-items: center;
+justify-content: space-between;
+gap: 20px;
+}
+
+.hero h1 {
+margin: 0 0 8px;
+font-size: 24px;
+letter-spacing: -0.03em;
+}
+
+.hero p {
+margin: 0;
+color: var(--muted);
+font-size: 15px;
+max-width: 560px;
+}
+
+.hero-cta {
+background: var(--accent);
+color: #fff;
+border: none;
+padding: 13px 20px;
+font-size: 15px;
+white-space: nowrap;
+}
+
+.hero-cta:hover {
+background: #c93b53;
+}
+
+/* 필터 & 상태 안내 */
+.section-top {
+display: flex;
+flex-wrap: wrap;
+align-items: center;
+justify-content: space-between;
+gap: 12px;
+margin-bottom: 14px;
+}
+
+.section-title {
+margin: 0;
+font-size: 18px;
+font-weight: 700;
+}
+
+.filter-group {
+display: flex;
+gap: 6px;
+flex-wrap: wrap;
+}
+
+.chip {
+background: var(--surface);
+border: 1px solid var(--line);
+color: var(--muted);
+padding: 6px 12px;
+border-radius: 999px;
+font-size: 13px;
+}
+
+.chip.active {
+background: var(--text);
+border-color: var(--text);
+color: #fff;
+}
+
+/* 방 리스트 그리드 */
+.room-grid {
+display: grid;
+grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+gap: 16px;
+}
+
+.room-card {
+background: var(--surface);
+border: 1px solid var(--line);
+border-radius: 16px;
+padding: 18px;
+display: flex;
+flex-direction: column;
+justify-content: space-between;
+gap: 14px;
+}
+
+.card-top {
+display: flex;
+align-items: flex-start;
+justify-content: space-between;
+gap: 10px;
+}
+
+.room-title {
+margin: 0;
+font-size: 16px;
+font-weight: 700;
+}
+
+.badge {
+font-size: 12px;
+font-weight: 700;
+padding: 4px 9px;
+border-radius: 999px;
+white-space: nowrap;
+}
+
+.badge.live { background: var(--ok-bg); color: var(--ok-text); }
+.badge.wait { background: var(--wait-bg); color: var(--wait-text); }
+.badge.end { background: var(--end-bg); color: var(--end-text); }
+
+.meta-list {
+list-style: none;
+padding: 0;
+margin: 10px 0 0;
+font-size: 14px;
+color: var(--muted);
+display: grid;
+gap: 5px;
+}
+
+.meta-list strong {
+color: var(--text);
+font-weight: 600;
+}
+
+.quota-bar {
+background: #f4f2ee;
+border-radius: 10px;
+padding: 10px 12px;
+font-size: 13px;
+display: flex;
+justify-content: space-between;
+color: var(--text);
+}
+
+.btn-enter {
+width: 100%;
+padding: 11px;
+font-size: 14px;
+border: none;
+background: var(--accent-soft);
+color: var(--accent);
+}
+
+.btn-enter:hover:not(:disabled) {
+background: var(--accent);
+color: #fff;
+}
+
+.btn-enter:disabled {
+background: #f2f1ef;
+color: #9e9991;
+cursor: not-allowed;
+}
+
+/* 관리자 코드 모달 */
+.modal-backdrop {
+position: fixed;
+inset: 0;
+background: rgba(0, 0, 0, 0.45);
+display: none;
+align-items: center;
+justify-content: center;
+padding: 16px;
+z-index: 50;
+}
+
+.modal-backdrop.open { display: flex; }
+
+.modal {
+background: var(--surface);
+border-radius: 16px;
+padding: 22px;
+width: 100%;
+max-width: 380px;
+border: 1px solid var(--line);
+}
+
+.modal h3 { margin: 0 0 6px; font-size: 18px; }
+.modal p { margin: 0 0 14px; font-size: 13px; color: var(--muted); }
+
+.modal input {
+width: 100%;
+padding: 11px 12px;
+border: 1px solid #d5cfc4;
+border-radius: 10px;
+font-size: 14px;
+margin-bottom: 12px;
+}
+
+.modal-actions {
+display: flex;
+justify-content: flex-end;
+gap: 8px;
+}
+
+.btn-cancel {
+background: #f4f2ee;
+border: none;
+padding: 9px 14px;
+color: var(--text);
+}
+
+.btn-confirm {
+background: var(--text);
+border: none;
+padding: 9px 14px;
+color: #fff;
+}
+
+.toast {
+position: fixed;
+bottom: 20px;
+left: 50%;
+transform: translateX(-50%);
+background: var(--text);
+color: #fff;
+padding: 10px 16px;
+border-radius: 999px;
+font-size: 13px;
+opacity: 0;
+pointer-events: none;
+transition: opacity 0.2s ease;
+z-index: 60;
+}
+
+.toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+<header>
+<div class="header-inner">
+<div class="brand">
+<span class="brand-dot"></span>
+<span>로테이션 라운지</span>
+</div>
+<div class="header-actions">
+<button class="btn-admin" id="openAdminModal">관리자 로그인</button>
+<button class="btn-google" id="googleLoginBtn">
+<span>G</span>
+<span>Google 로그인</span>
+</button>
+</div>
+</div>
+</header>
+
+<main class="container">
+<!-- 첫 접속 히어로 -->
+<section class="hero">
+<div>
+<h1>시간과 나이대에 맞춰 만나는<br />실시간 1:1 로테이션 소개팅</h1>
+<p>
+Google 계정으로 로그인한 뒤 내 출생연도와 시간에 맞는 방을 선택하세요.
+정해진 시간 동안 여러 상대와 순서대로 1:1 대화가 이어집니다.
+</p>
+</div>
+<button class="hero-cta" id="heroStartBtn">Google로 시작하기</button>
+</section>
+
+<!-- 방 리스트 -->
+<div class="section-top">
+<h2 class="section-title">오늘 개설된 로테이션 방</h2>
+<div class="filter-group" id="filterGroup">
+<button class="chip active" data-filter="all">전체</button>
+<button class="chip" data-filter="live">진행중</button>
+<button class="chip" data-filter="wait">대기중</button>
+<button class="chip" data-filter="end">종료됨</button>
+</div>
+</div>
+
+<div class="room-grid" id="roomGrid"></div>
+</main>
+
+<!-- 관리자 접속 코드 모달 -->
+<div class="modal-backdrop" id="adminModal" aria-hidden="true">
+<div class="modal">
+<h3>관리자 로그인</h3>
+<p>환경 변수에 설정된 관리자 접속 코드를 입력하세요.</p>
+<input type="password" id="adminCodeInput" placeholder="관리자 접속 코드" autocomplete="off" />
+<div class="modal-actions">
+<button class="btn-cancel" id="closeAdminModal">취소</button>
+<button class="btn-confirm" id="submitAdminCode">확인</button>
+</div>
+</div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const rooms = [
+{
+id: 1,
+title: "일요일 오전 가벼운 1:1 토크",
+time: "10:00 ~ 11:00",
+birthRange: "92년생 ~ 97년생",
+roundMinutes: 5,
+male: "4 / 6명",
+female: "4 / 6명",
+status: "live",
+statusLabel: "진행중"
+},
+{
+id: 2,
+title: "일요일 오후 90~94년생 라운지",
+time: "14:00 ~ 15:30",
+birthRange: "90년생 ~ 94년생",
+roundMinutes: 7,
+male: "5 / 8명",
+female: "6 / 8명",
+status: "wait",
+statusLabel: "대기중"
+},
+{
+id: 3,
+title: "저녁 직장인 로테이션 세션",
+time: "20:00 ~ 21:30",
+birthRange: "91년생 ~ 96년생",
+roundMinutes: 6,
+male: "2 / 6명",
+female: "3 / 6명",
+status: "wait",
+statusLabel: "대기중"
+},
+{
+id: 4,
+title: "어제 밤 스페셜 로테이션",
+time: "21:00 ~ 22:00",
+birthRange: "89년생 ~ 93년생",
+roundMinutes: 5,
+male: "6 / 6명",
+female: "6 / 6명",
+status: "end",
+statusLabel: "종료됨"
+}
+ ];
+
+const roomGrid = document.getElementById("roomGrid");
+const toast = document.getElementById("toast");
+let currentFilter = "all";
+
+function showToast(msg) {
+toast.textContent = msg;
+toast.classList.add("show");
+clearTimeout(showToast._t);
+showToast._t = setTimeout(() => toast.classList.remove("show"), 2400);
+}
+
+function renderRooms() {
+const filtered = currentFilter === "all"
+? rooms
+: rooms.filter(r => r.status === currentFilter);
+
+roomGrid.innerHTML = filtered.map(room => {
+const disabled = room.status === "end";
+const btnText = room.status === "end"
+? "종료된 방"
+: "로그인 후 입장 조건 확인";
+
+return &lt;article class="room-card"&gt; &lt;div&gt; &lt;div class="card-top"&gt; &lt;h3 class="room-title"&gt;${room.title}</h3>
+<span class="badge ${room.status}"&gt;${room.statusLabel}</span>
+</div>
+<ul class="meta-list">
+<li><strong>운영 시간:</strong> ${room.time}&lt;/li&gt; &lt;li&gt;&lt;strong&gt;참여 대상:&lt;/strong&gt; ${room.birthRange}</li>
+<li><strong>로테이션:</strong> ${room.roundMinutes}분마다 1:1 전환&lt;/li&gt; &lt;/ul&gt; &lt;/div&gt; &lt;div&gt; &lt;div class="quota-bar" style="margin-bottom: 10px;"&gt; &lt;span&gt;남 ${room.male}</span>
+<span>여 ${room.female}&lt;/span&gt; &lt;/div&gt; &lt;button class="btn-enter" ${disabled ? "disabled" : ""} data-room="${room.title}"&gt; ${btnText}
+</button>
+</div>
+</article>
+`;
+}).join("");
+
+document.querySelectorAll(".btn-enter:not(:disabled)").forEach(btn => {
+btn.addEventListener("click", () => {
+showToast("${btn.dataset.room}" 입장을 위해 Google 로그인과 출생연도 확인이 필요합니다.`);
+});
+});
+}
+
+document.getElementById("filterGroup").addEventListener("click", e => {
+const chip = e.target.closest(".chip");
+if (!chip) return;
+document.querySelectorAll(".chip").forEach(c => c.classList.remove("active"));
+chip.classList.add("active");
+currentFilter = chip.dataset.filter;
+renderRooms();
+});
+
+["googleLoginBtn", "heroStartBtn"].forEach(id => {
+document.getElementById(id).addEventListener("click", () => {
+showToast("Google 로그인 및 프로필(닉네임·출생연도·성별) 입력 화면으로 연결됩니다.");
+});
+});
+
+const adminModal = document.getElementById("adminModal");
+document.getElementById("openAdminModal").addEventListener("click", () => {
+adminModal.classList.add("open");
+document.getElementById("adminCodeInput").focus();
+});
+document.getElementById("closeAdminModal").addEventListener("click", () => {
+adminModal.classList.remove("open");
+document.getElementById("adminCodeInput").value = "";
+});
+document.getElementById("submitAdminCode").addEventListener("click", () => {
+const val = document.getElementById("adminCodeInput").value.trim();
+if (!val) return showToast("접속 코드를 입력해주세요.");
+showToast("실제 운영 시 서버/환경변수에 등록된 관리자 코드와 일치 여부를 검증합니다.");
+adminModal.classList.remove("open");
+document.getElementById("adminCodeInput").value = "";
+});
+
+renderRooms();
+</script>
+</body>
+</html>

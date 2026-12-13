@@ -1,0 +1,440 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // 1. Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Hardened Global Helpers
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidPairId(id) {
+      return id is string && id.size() >= 3 && id.size() <= 260 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'leejunsulove2@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // 3. Entity Validation Blueprints
+    function isValidUserProfile(data) {
+      return data.keys().hasAll([
+          'uid', 'nickname', 'birthYear', 'gender', 'bio', 'height', 'job',
+          'region', 'salary', 'childrenPreference', 'avatarIndex',
+          'participatedCount', 'matchedCount', 'dailyJoinDate', 'dailyJoinCount',
+          'blockedUntil', 'blockReason', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'nickname', 'birthYear', 'gender', 'bio', 'height', 'job',
+          'region', 'salary', 'childrenPreference', 'avatarIndex', 'photoUrl',
+          'participatedCount', 'matchedCount', 'dailyJoinDate', 'dailyJoinCount',
+          'blockedUntil', 'blockReason', 'pendingRoundRoomId', 'pendingRoundNumber',
+          'pendingRoundEndTime', 'pendingRoundMessaged', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.nickname is string && data.nickname.size() >= 2 && data.nickname.size() <= 12
+        && data.birthYear is int && data.birthYear >= 1980 && data.birthYear <= 2005
+        && data.gender in ['male', 'female']
+        && data.bio is string && data.bio.size() <= 100
+        && data.height is int && data.height >= 130 && data.height <= 220
+        && data.job is string && data.job.size() >= 1 && data.job.size() <= 30
+        && data.region is string && data.region.size() >= 1 && data.region.size() <= 30
+        && data.salary is string && data.salary.size() >= 1 && data.salary.size() <= 30
+        && data.childrenPreference is string && data.childrenPreference.size() >= 1 && data.childrenPreference.size() <= 30
+        && data.avatarIndex is int && data.avatarIndex >= 0 && data.avatarIndex <= 7
+        && (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 500 && (data.photoUrl == '' || data.photoUrl.matches('^https://.*'))))
+        && data.participatedCount is int && data.participatedCount >= 0
+        && data.matchedCount is int && data.matchedCount >= 0
+        && data.dailyJoinDate is string && data.dailyJoinDate.size() <= 10
+        && data.dailyJoinCount is int && data.dailyJoinCount >= 0 && data.dailyJoinCount <= 5
+        && data.blockedUntil is int && data.blockedUntil >= 0
+        && data.blockReason is string && data.blockReason.size() <= 120
+        && (!('pendingRoundRoomId' in data) || (data.pendingRoundRoomId is string && data.pendingRoundRoomId.size() <= 128))
+        && (!('pendingRoundNumber' in data) || (data.pendingRoundNumber is int && data.pendingRoundNumber >= 0))
+        && (!('pendingRoundEndTime' in data) || (data.pendingRoundEndTime is int && data.pendingRoundEndTime >= 0))
+        && (!('pendingRoundMessaged' in data) || (data.pendingRoundMessaged is bool))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivate(data) {
+      return data.keys().hasAll(['uid', 'email', 'emailVerified', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'emailVerified', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() <= 120
+        && data.emailVerified is bool
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRoom(data) {
+      return data.keys().hasAll([
+          'id', 'title', 'startTime', 'endTime', 'minBirthYear', 'maxBirthYear',
+          'allowedBirthYears', 'roundMinutes', 'status', 'maleCount', 'femaleCount',
+          'isAutoScheduled', 'createdBy', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'title', 'startTime', 'endTime', 'minBirthYear', 'maxBirthYear',
+          'allowedBirthYears', 'roundMinutes', 'status', 'maleCount', 'femaleCount',
+          'isAutoScheduled', 'createdBy', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 80
+        && data.startTime is int && data.endTime is int && data.endTime > data.startTime
+        && data.minBirthYear is int && data.maxBirthYear is int && data.maxBirthYear >= data.minBirthYear
+        && data.allowedBirthYears is list && data.allowedBirthYears.size() >= 1 && data.allowedBirthYears.size() <= 25
+        && data.allowedBirthYears[0] is int
+        && data.roundMinutes is int && data.roundMinutes >= 1 && data.roundMinutes <= 30
+        && data.status in ['wait', 'live', 'end']
+        && data.maleCount is int && data.maleCount >= 0
+        && data.femaleCount is int && data.femaleCount >= 0
+        && data.isAutoScheduled is bool
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128
+        && data.createdAt is timestamp;
+    }
+
+    function isValidRoomParticipant(data) {
+      return data.keys().hasAll(['uid', 'nickname', 'birthYear', 'gender', 'avatarIndex', 'joinedAt'])
+        && data.keys().hasOnly(['uid', 'nickname', 'birthYear', 'gender', 'avatarIndex', 'photoUrl', 'joinedAt'])
+        && isValidId(data.uid)
+        && data.nickname is string && data.nickname.size() >= 2 && data.nickname.size() <= 12
+        && data.birthYear is int && data.birthYear >= 1980 && data.birthYear <= 2005
+        && data.gender in ['male', 'female']
+        && data.avatarIndex is int && data.avatarIndex >= 0 && data.avatarIndex <= 7
+        && (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 500 && (data.photoUrl == '' || data.photoUrl.matches('^https://.*'))))
+        && data.joinedAt is int && data.joinedAt > 0;
+    }
+
+    function isValidRoundPair(data) {
+      return data.keys().hasAll(['pairId', 'roomId', 'roundNumber', 'maleId', 'femaleId', 'maleMessaged', 'femaleMessaged', 'createdAt'])
+        && data.keys().hasOnly(['pairId', 'roomId', 'roundNumber', 'maleId', 'femaleId', 'maleMessaged', 'femaleMessaged', 'createdAt'])
+        && isValidPairId(data.pairId)
+        && isValidId(data.roomId)
+        && data.roundNumber is int && data.roundNumber >= 1 && data.roundNumber <= 100
+        && isValidId(data.maleId)
+        && isValidId(data.femaleId)
+        && data.maleMessaged is bool
+        && data.femaleMessaged is bool
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPairMessage(data) {
+      return data.keys().hasAll(['senderId', 'senderName', 'text', 'createdAt'])
+        && data.keys().hasOnly(['senderId', 'senderName', 'text', 'createdAt'])
+        && isValidId(data.senderId)
+        && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 12
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 500
+        && data.createdAt is timestamp;
+    }
+
+    function isValidCrushSelection(data) {
+      return data.keys().hasAll(['userId', 'roomId', 'targetIds', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'roomId', 'targetIds', 'updatedAt'])
+        && isValidId(data.userId)
+        && isValidId(data.roomId)
+        && data.targetIds is list && data.targetIds.size() <= 2
+        && (data.targetIds.size() == 0 || data.targetIds[0] is string)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMatchedRecord(data) {
+      return data.keys().hasAll(['userId', 'partnerId', 'roomId', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'partnerId', 'roomId', 'createdAt'])
+        && isValidId(data.userId)
+        && isValidId(data.partnerId)
+        && isValidId(data.roomId)
+        && data.createdAt is timestamp;
+    }
+
+    // 4. Users Collection (Public Dating Profile + Stats, PII-free)
+    match /users/{userId} {
+      allow get: if isVerifiedUser() && isValidId(userId);
+      allow list: if isAdmin() || (isVerifiedUser() && existing().uid == request.auth.uid);
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == userId
+        && incoming().participatedCount == 0
+        && incoming().matchedCount == 0
+        && incoming().dailyJoinCount == 0
+        && incoming().blockedUntil == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            isOwner(userId) && (
+              // Action 1: Edit profile fields (stats/penalty immutable)
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'nickname', 'birthYear', 'gender', 'bio', 'height', 'job',
+                'region', 'salary', 'childrenPreference', 'avatarIndex', 'photoUrl', 'updatedAt'
+              ]) ||
+              // Action 2: Join room stats & daily 5-room limit enforcement
+              (
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'participatedCount', 'dailyJoinDate', 'dailyJoinCount',
+                  'pendingRoundRoomId', 'pendingRoundNumber', 'pendingRoundEndTime',
+                  'pendingRoundMessaged', 'updatedAt'
+                ])
+                && incoming().participatedCount == existing().participatedCount + 1
+                && (
+                  (incoming().dailyJoinDate != existing().dailyJoinDate && incoming().dailyJoinCount == 1) ||
+                  (incoming().dailyJoinDate == existing().dailyJoinDate && incoming().dailyJoinCount == existing().dailyJoinCount + 1 && incoming().dailyJoinCount <= 5)
+                )
+              ) ||
+              // Action 3: Track active round check-in/message state
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'pendingRoundRoomId', 'pendingRoundNumber', 'pendingRoundEndTime',
+                'pendingRoundMessaged', 'updatedAt'
+              ]) ||
+              // Action 4: Apply 24-hour inactivity penalty (cannot shorten existing block)
+              (
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'blockedUntil', 'blockReason', 'pendingRoundRoomId', 'pendingRoundNumber',
+                  'pendingRoundEndTime', 'pendingRoundMessaged', 'updatedAt'
+                ])
+                && incoming().blockedUntil >= existing().blockedUntil
+              ) ||
+              // Action 5: Increment matchedCount
+              (
+                incoming().diff(existing()).affectedKeys().hasOnly(['matchedCount', 'updatedAt'])
+                && incoming().matchedCount == existing().matchedCount + 1
+              )
+            )
+          )
+        );
+
+      // Private PII subcollection (owner or admin only)
+      match /private/{docId} {
+        allow get, list: if isValidId(userId) && (isOwner(userId) || isAdmin());
+        allow create, update: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(docId)
+          && docId == 'account'
+          && isValidUserPrivate(incoming())
+          && incoming().uid == userId
+          && incoming().updatedAt == request.time;
+      }
+
+      // Matched records sentinel subcollection
+      match /matched_records/{recordId} {
+        allow get, list: if isValidId(userId) && (isOwner(userId) || isAdmin());
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(recordId)
+          && isValidMatchedRecord(incoming())
+          && incoming().userId == userId
+          && incoming().createdAt == request.time;
+      }
+    }
+
+    // 4.5 Admins Marker Collection (read-own-status only, write via console only)
+    match /admins/{adminId} {
+      allow get: if isOwner(adminId) && isValidId(adminId);
+    }
+
+    // 5. Rooms Collection (Enforces age-band visibility & +1 gender balance)
+    match /rooms/{roomId} {
+      allow get: if isAdmin() || (
+        isVerifiedUser()
+        && isValidId(roomId)
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.birthYear in existing().allowedBirthYears
+      );
+      allow list: if isAdmin() || (
+        isVerifiedUser()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.birthYear in existing().allowedBirthYears
+      );
+      allow create: if isVerifiedUser()
+        && isValidId(roomId)
+        && isValidRoom(incoming())
+        && incoming().id == roomId
+        && incoming().createdAt == request.time
+        && (
+          isAdmin() || (
+            // Deterministic hourly auto-scheduled room creation
+            roomId.matches('^auto-[0-9]{10}-(1988-2000|1990-1994|1990-1996|1992-1998|1996-2000)$')
+            && incoming().isAutoScheduled == true
+            && incoming().maleCount == 0
+            && incoming().femaleCount == 0
+            && incoming().roundMinutes == 5
+          )
+        );
+      allow update: if isVerifiedUser()
+        && isValidId(roomId)
+        && isValidRoom(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && (
+          isAdmin() || (
+            // Verified user joining room (+1 gender balance & unblocked & age match)
+            existing().status != 'end'
+            && request.time.toMillis() < existing().endTime
+            && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+            && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.blockedUntil <= request.time.toMillis()
+            && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.birthYear in existing().allowedBirthYears
+            && (
+              (
+                incoming().diff(existing()).affectedKeys().hasOnly(['maleCount'])
+                && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.gender == 'male'
+                && incoming().maleCount == existing().maleCount + 1
+                && (incoming().maleCount <= 2 || incoming().maleCount <= existing().femaleCount + 1)
+              ) || (
+                incoming().diff(existing()).affectedKeys().hasOnly(['femaleCount'])
+                && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.gender == 'female'
+                && incoming().femaleCount == existing().femaleCount + 1
+                && (incoming().femaleCount <= 2 || incoming().femaleCount <= existing().maleCount + 1)
+              )
+            )
+          )
+        );
+      allow delete: if isAdmin() && isValidId(roomId);
+
+      // Room Participants
+      match /participants/{participantId} {
+        allow get: if isAdmin() || (
+          isVerifiedUser()
+          && isValidId(roomId)
+          && isValidId(participantId)
+          && (
+            participantId == request.auth.uid ||
+            exists(/databases/$(database)/documents/rooms/$(roomId)/participants/$(request.auth.uid))
+          )
+        );
+        allow list: if isAdmin() || (
+          isVerifiedUser()
+          && exists(/databases/$(database)/documents/rooms/$(roomId)/participants/$(request.auth.uid))
+        );
+        allow create: if isVerifiedUser()
+          && isValidId(roomId)
+          && isValidId(participantId)
+          && participantId == request.auth.uid
+          && isValidRoomParticipant(incoming())
+          && incoming().uid == request.auth.uid
+          && exists(/databases/$(database)/documents/rooms/$(roomId));
+      }
+
+      // Rounds, 1:1 Pairs & Messages
+      match /rounds/{roundNumber}/pairs/{pairId} {
+        allow get: if isAdmin() || (
+          isVerifiedUser()
+          && isValidId(roomId)
+          && isValidPairId(pairId)
+          && (
+            pairId.matches('^' + request.auth.uid + '_.*') ||
+            pairId.matches('.*_' + request.auth.uid + '$')
+          )
+        );
+        allow list: if isAdmin() || (
+          isVerifiedUser()
+          && (existing().maleId == request.auth.uid || existing().femaleId == request.auth.uid)
+        );
+        allow create: if isVerifiedUser()
+          && isValidId(roomId)
+          && isValidPairId(pairId)
+          && isValidRoundPair(incoming())
+          && incoming().pairId == pairId
+          && incoming().roomId == roomId
+          && pairId == (incoming().maleId + '_' + incoming().femaleId)
+          && (incoming().maleId == request.auth.uid || incoming().femaleId == request.auth.uid)
+          && exists(/databases/$(database)/documents/rooms/$(roomId)/participants/$(request.auth.uid))
+          && incoming().createdAt == request.time;
+        allow update: if isVerifiedUser()
+          && isValidId(roomId)
+          && isValidPairId(pairId)
+          && isValidRoundPair(incoming())
+          && incoming().pairId == existing().pairId
+          && incoming().roomId == existing().roomId
+          && incoming().roundNumber == existing().roundNumber
+          && incoming().maleId == existing().maleId
+          && incoming().femaleId == existing().femaleId
+          && incoming().createdAt == existing().createdAt
+          && (
+            (existing().maleId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['maleMessaged']) && incoming().maleMessaged == true) ||
+            (existing().femaleId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['femaleMessaged']) && incoming().femaleMessaged == true)
+          );
+
+        match /messages/{messageId} {
+          allow get, list: if isAdmin() || (
+            isVerifiedUser()
+            && (
+              get(/databases/$(database)/documents/rooms/$(roomId)/rounds/$(roundNumber)/pairs/$(pairId)).data.maleId == request.auth.uid ||
+              get(/databases/$(database)/documents/rooms/$(roomId)/rounds/$(roundNumber)/pairs/$(pairId)).data.femaleId == request.auth.uid
+            )
+          );
+          allow create: if isVerifiedUser()
+            && isValidId(roomId)
+            && isValidPairId(pairId)
+            && isValidId(messageId)
+            && isValidPairMessage(incoming())
+            && incoming().senderId == request.auth.uid
+            && incoming().createdAt == request.time
+            && (
+              get(/databases/$(database)/documents/rooms/$(roomId)/rounds/$(roundNumber)/pairs/$(pairId)).data.maleId == request.auth.uid ||
+              get(/databases/$(database)/documents/rooms/$(roomId)/rounds/$(roundNumber)/pairs/$(pairId)).data.femaleId == request.auth.uid
+            );
+        }
+      }
+
+      // Crushes Subcollection
+      match /crushes/{userId} {
+        allow get: if isAdmin() || (
+          isVerifiedUser()
+          && isValidId(roomId)
+          && isValidId(userId)
+          && (
+            userId == request.auth.uid ||
+            (resource != null && request.auth.uid in existing().targetIds)
+          )
+        );
+        allow list: if isAdmin() || (
+          isVerifiedUser()
+          && (
+            existing().userId == request.auth.uid ||
+            request.auth.uid in existing().targetIds
+          )
+        );
+        allow create, update: if isOwner(userId)
+          && isValidId(roomId)
+          && isValidId(userId)
+          && isValidCrushSelection(incoming())
+          && incoming().userId == userId
+          && incoming().roomId == roomId
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/rooms/$(roomId)/participants/$(request.auth.uid));
+      }
+    }
+  }
+}
