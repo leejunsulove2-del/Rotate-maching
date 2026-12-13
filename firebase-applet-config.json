@@ -1,12 +1,10 @@
 {
-  "projectId": "amplified-balm-mg33w",
-  "appId": "1:1043595704151:web:b1fa013286d0b4c2967012",
-  "apiKey": "AIzaSyDBUae-D6u8fSqhOtCCp_JAQXkS-wEJytU",
-  "authDomain": "amplified-balm-mg33w.firebaseapp.com",
-  "firestoreDatabaseId": "ai-studio-matchrotate-6d568b23-ce9f-4741-a3f2-deefe161d5e0",
-  "storageBucket": "amplified-balm-mg33w.firebasestorage.app",
-  "messagingSenderId": "1043595704151",
-  "measurementId": "",
-  "oAuthClientId": "1043595704151-v06hsvc0h8i52rini6fla3dkjvlfm2u4.apps.googleusercontent.com",
-  "recaptchaSiteKey": ""
+  "apiKey": "AIzaSyD0heZ1emZ7zuGjYYMTyo4B6k2sKrqz5DY",
+  "authDomain": "match-rotate.firebaseapp.com",
+  "projectId": "match-rotate",
+  "storageBucket": "match-rotate.firebasestorage.app",
+  "messagingSenderId": "33941707368",
+  "appId": "1:33941707368:web:21a684b05d6bba993db9dd",
+  "measurementId": "G-WBQMVH6BGE",
+  "firestoreDatabaseId": "(default)"
 }
