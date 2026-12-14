@@ -45,11 +45,11 @@ export function getUserAvatarUrl(gender: Gender, avatarIndex: number): string {
  */
 export function resolveUserPhotoUrl(profile: {
   gender: Gender;
-  avatarIndex: number;
+  avatarIndex?: number;
   photoUrl?: string;
 }): string {
   if (profile.photoUrl && profile.photoUrl.startsWith('https://')) {
     return profile.photoUrl;
   }
-  return getUserAvatarUrl(profile.gender, profile.avatarIndex);
+  return '';
 }

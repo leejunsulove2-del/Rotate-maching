@@ -225,7 +225,7 @@ function toBotEntities(
     region: tpl.region,
     salary: tpl.salary,
     childrenPreference: tpl.childrenPreference,
-    avatarIndex,
+    avatarIndex: 0,
     photoUrl: '',
     participatedCount: tpl.participatedCount,
     matchedCount: tpl.matchedCount,
@@ -240,7 +240,7 @@ function toBotEntities(
     nickname: tpl.nickname,
     birthYear,
     gender: tpl.gender,
-    avatarIndex,
+    avatarIndex: 0,
     photoUrl: '',
     joinedAt,
   };
